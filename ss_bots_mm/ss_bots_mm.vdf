@@ -1,0 +1,5 @@
+"Metamod Plugin"
+{
+	"alias"		"ss_bots_mm"
+	"file"		"addons/ss_bots_mm"
+}

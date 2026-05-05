@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(./spcomp.exe ss_bots.sp)",
+      "Bash(mv ss_bots.smx ../plugins/ss_bots.smx)",
+      "Read(//c/Tools/plugins/**)",
+      "Bash(curl -s -L \"https://api.github.com/repos/borzh/botrix\")",
+      "Bash(curl -s -L \"https://api.github.com/repos/borzh/botrix/releases\")"
+    ]
+  }
+}

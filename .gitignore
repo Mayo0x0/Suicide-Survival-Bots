@@ -1,0 +1,53 @@
+# External dependencies (cloned per-machine, see README for setup).
+/metamod-source/
+/hl2sdk-orangebox/
+/hl2sdk*/
+
+# AMBuild output / build artifacts
+/ss_bots_mm/build/
+**/obj-*-x86/
+**/obj-*-x64/
+*.obj
+*.lib
+*.exp
+*.pdb
+*.ilk
+*.idb
+*.dll
+*.exe
+*.so
+*.dylib
+
+# Compiled SourcePawn (we keep .sp source, not compiled binaries)
+*.smx
+
+# AMBuild cache
+.ambuild2/
+
+# Visual Studio
+.vs/
+*.user
+*.suo
+*.opensdf
+*.sdf
+*.aps
+*.ncb
+*.vcxproj.user
+
+# CLion / JetBrains
+.idea/
+
+# VS Code (per-user settings)
+.vscode/
+
+# OS junk
+Thumbs.db
+ehthumbs.db
+.DS_Store
+desktop.ini
+
+# Editor backup files
+*~
+*.swp
+*.swo
+*.bak
