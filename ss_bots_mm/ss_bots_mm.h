@@ -38,6 +38,7 @@
 
 #define MAX_SS_PLAYERS  65          // Source engine hard max
 #define MAX_WAYPOINTS   256
+#define MAX_TRAIL       200         // per-bot trail ring buffer
 #define INVALID_OFFSET  (-1)
 
 class SSBotsPlugin : public ISmmPlugin, public IMetamodListener
@@ -104,7 +105,10 @@ public: // AI-behavior helpers
 
 public: // debug visualization + waypoint trace
 	void DebugDrawWaypoints();
+	void DebugDrawBotTrails();
 	void UpdateWaypointTrace();
+	void SampleBotTrails();
+	void ClearBotTrails();
 
 public: // waypoint system
 	void Waypoints_Clear();
@@ -142,6 +146,8 @@ public: // waypoint system
 	bool    m_bStuckAgainstPushable[MAX_SS_PLAYERS];// last stuck trace hit an entity
 	float   m_flLastForwardmove[MAX_SS_PLAYERS];    // last frame's forwardmove — intent gate
 	float   m_flLastSidemove[MAX_SS_PLAYERS];       // last frame's sidemove
+	float   m_flStuckPushDirX[MAX_SS_PLAYERS];      // X unit-vector toward where pushable was detected
+	float   m_flStuckPushDirY[MAX_SS_PLAYERS];
 
 	// Quota throttle.
 	int     m_iQuotaNextCheckTick;
@@ -152,10 +158,20 @@ public: // waypoint system
 	int     m_iDebugDrawNextTick;
 	bool    m_bWaypointsVisible;
 
+	// Per-bot path trail (ring buffer for debug visualization).
+	Vector  m_TrailBuffer[MAX_SS_PLAYERS][MAX_TRAIL];
+	int     m_iTrailIdx[MAX_SS_PLAYERS];    // next-write index in ring
+	int     m_iTrailCount[MAX_SS_PLAYERS];  // saturating count up to MAX_TRAIL
+	bool    m_bTrailsEnabled;
+
 	// Discovered SendProp offsets (populated at LevelInit)
 	int     m_iAmmoArrayOffset;      // CBasePlayer::m_iAmmo[0]
 	int     m_iActiveWeaponOffset;   // CBaseCombatCharacter::m_hActiveWeapon
 	int     m_iClip1Offset;          // CBaseCombatWeapon::m_iClip1
+	int     m_iVelXOffset;           // CHL2MP_Player::m_vecVelocity[0] (abs)
+	int     m_iVelYOffset;           // CHL2MP_Player::m_vecVelocity[1] (abs)
+	int     m_iVelZOffset;           // CHL2MP_Player::m_vecVelocity[2] (abs)
+	int     m_iMaxspeedOffset;       // CBasePlayer::m_flMaxspeed
 
 	// Waypoint storage for current map
 	Vector  m_Waypoints[MAX_WAYPOINTS];
