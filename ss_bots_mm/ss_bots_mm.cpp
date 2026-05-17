@@ -115,12 +115,12 @@ ConVar ss_bot_reaction_ticks("ss_bot_reaction_ticks", "15", 0,
 	"Ticks to hold fire after acquiring a new target (15 ~= 0.22s).");
 
 // ConVars: target allocation
-ConVar ss_bot_target_assign("ss_bot_target_assign", "1", 0,
-	"1 = Suiciders round-robin across Survivors. 0 = all pick nearest.");
-ConVar ss_bot_retarget_threat_range("ss_bot_retarget_threat_range", "500.0", 0,
-	"If any enemy is within this distance, override assigned target with nearest.");
-ConVar ss_bot_target_hold_ticks("ss_bot_target_hold_ticks", "20", 0,
-	"Minimum ticks a target is held before allowing another switch (hysteresis).");
+ConVar ss_bot_target_assign("ss_bot_target_assign", "0", 0,
+	"1 = Suiciders round-robin distribute across Survivors. 0 (default) = always pick nearest enemy, re-evaluated every tick.");
+ConVar ss_bot_retarget_threat_range("ss_bot_retarget_threat_range", "99999.0", 0,
+	"If any enemy is within this distance, override current target with nearest. Default 99999 = always retarget to nearest.");
+ConVar ss_bot_target_hold_ticks("ss_bot_target_hold_ticks", "8", 0,
+	"Minimum ticks (~0.12s at 66Hz) a target is held before allowing another switch (hysteresis to avoid jitter).");
 
 // ConVars: stuck detection
 // NOTE: defaults are tuned so bots pushing physics props (slow small movement)
@@ -2101,6 +2101,66 @@ CON_COMMAND(ss_bot_dump_state, "Dump each bot's velocity/maxspeed/position. Usef
 	}
 }
 
+CON_COMMAND(ss_bot_help, "Show a list of all SS Bots commands and tuning cvars")
+{
+	Msg("\n");
+	Msg("================ SS Bots — Command Reference ================\n");
+	Msg("\n");
+	Msg("BOT MANAGEMENT\n");
+	Msg("  ss_bot_add [survivor|suicider|auto]   Add one bot to chosen team\n");
+	Msg("  ss_bot_addmany <n> [team]             Add several bots at once\n");
+	Msg("  ss_bot_kickall                        Kick every bot we added\n");
+	Msg("  ss_bot_list                           List all active bots\n");
+	Msg("  ss_bot_ai [0|1]                       Toggle AI on/off\n");
+	Msg("  ss_bot_preset easy|medium|hard        Apply difficulty preset\n");
+	Msg("\n");
+	Msg("WAYPOINTS — drop guide-points so bots can navigate around obstacles\n");
+	Msg("  ss_waypoint_trace [0|1]               Toggle auto-drop mode (walk around\n");
+	Msg("                                        with this on; waypoints are placed\n");
+	Msg("                                        every ~96 units you walk)\n");
+	Msg("  ss_waypoint_add                       Manually drop ONE at your position\n");
+	Msg("  ss_waypoint_save                      Save waypoints for current map\n");
+	Msg("  ss_waypoint_reload                    Reload from disk\n");
+	Msg("  ss_waypoint_clear                     Erase all (not saved)\n");
+	Msg("  ss_waypoint_list                      Print all loaded waypoints\n");
+	Msg("  ss_waypoint_visible [0|1]             Show waypoints in-world as boxes\n");
+	Msg("\n");
+	Msg("PHYSICS PUSH (lets bots shove props out of the way)\n");
+	Msg("  ss_botpush_status                     Show current push settings\n");
+	Msg("  ss_botpush_enabled 0|1                Master switch\n");
+	Msg("  ss_botpush_vel_per_tick <N>           Push strength per tick (default 80)\n");
+	Msg("  ss_botpush_radius <N>                 Push sphere radius (default 75)\n");
+	Msg("  ss_botpush_curb_boost <N>             Vertical hop when prop stuck (default 200)\n");
+	Msg("  ss_botpush_debug 0|1                  Verbose per-tick push log\n");
+	Msg("\n");
+	Msg("DEBUG VISUALIZATION\n");
+	Msg("  ss_bot_trail [0|1]                    Toggle colored breadcrumb trail per bot\n");
+	Msg("  ss_bot_trail_clear                    Erase recorded trail points\n");
+	Msg("  ss_bot_dump_state                     Dump each bot's pos/vel/target\n");
+	Msg("\n");
+	Msg("AI TUNING (commonly adjusted)\n");
+	Msg("  ss_bot_target_assign 0|1              0 = always nearest enemy (default)\n");
+	Msg("                                        1 = round-robin distribute Suiciders\n");
+	Msg("  ss_bot_suicider_detonate_range <N>    Closer than this -> Suicider detonates\n");
+	Msg("  ss_bot_survivor_fire_range <N>        Max range Survivor opens fire\n");
+	Msg("  ss_bot_aim_error_deg <N>              Aim noise in degrees (default 2)\n");
+	Msg("  ss_bot_reaction_ticks <N>             Reaction delay in ticks\n");
+	Msg("\n");
+	Msg("HOW TO RECORD WAYPOINTS FOR A NEW MAP\n");
+	Msg("  1) Load the map.\n");
+	Msg("  2) Console: ss_waypoint_visible 1   (so you can see them)\n");
+	Msg("  3) Console: ss_waypoint_trace 1     (start auto-recording)\n");
+	Msg("  4) Walk the map naturally — focus on choke points, corners, doorways,\n");
+	Msg("     spots where bots tend to get stuck. Wide open ground doesn't need\n");
+	Msg("     many waypoints; the bots walk straight when they have line of sight.\n");
+	Msg("  5) Console: ss_waypoint_trace 0     (stop)\n");
+	Msg("  6) Console: ss_waypoint_save\n");
+	Msg("  7) File goes to addons/sourcemod/data/ss_bots_waypoints/<mapname>.txt\n");
+	Msg("\n");
+	Msg("=============================================================\n");
+	Msg("\n");
+}
+
 CON_COMMAND(ss_waypoint_list, "List all waypoints")
 {
 	Msg("[SS Bots] %d waypoint(s) on map %s:\n",
@@ -2376,8 +2436,10 @@ CON_COMMAND(ss_bot_push_setvel,
 		p->Wake();
 		p->AddVelocity(&v, NULL);
 	}
-	Msg("[setvel] applied (iface=%d) ptr=0x%p vel=(%.1f,%.1f,%.1f)\n",
-		ss_bot_push_iface.GetInt(), pRaw, vx, vy, vz);
+	if (ss_bot_push_apply_log.GetBool()) {
+		Msg("[setvel] applied (iface=%d) ptr=0x%p vel=(%.1f,%.1f,%.1f)\n",
+			ss_bot_push_iface.GetInt(), pRaw, vx, vy, vz);
+	}
 }
 
 // Manual vtable-slot caller for emergency-debugging when neither V30 nor V32

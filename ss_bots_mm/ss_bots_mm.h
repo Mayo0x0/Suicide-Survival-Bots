@@ -37,7 +37,7 @@
 #define IN_SPEED        (1 << 17)
 
 #define MAX_SS_PLAYERS  65          // Source engine hard max
-#define MAX_WAYPOINTS   256
+#define MAX_WAYPOINTS   2048
 #define MAX_TRAIL       200         // per-bot trail ring buffer
 #define INVALID_OFFSET  (-1)
 
