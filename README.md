@@ -1,54 +1,65 @@
 # Suicide Survival Bots
 
-Bots für den Half-Life 2 Deathmatch Mod **Suicide Survival** (2nd Sky, 2008).
+> 🇩🇪 [Deutsche Version](README.de.md)
 
-Das Repo enthält:
-- `ss_bots_mm/` — ein Metamod:Source Plugin in C++, das Bots spawnen und steuern kann
-- `ss_flagfix.sp` (im Game-Install) — ein kleines SourceMod-Hilfsplugin (Quelle wird im Mod-Ordner abgelegt, nicht hier)
+Bots for the Half-Life 2 Deathmatch mod **Suicide Survival** (2nd Sky, 2008).
+
+Suicide Survival shipped no bot support and the mod's `server.dll` source was never released. This project adds full autonomous bots — they spawn, navigate, aim, fire, detonate themselves, push physics props out of the way, and re-target on the fly — through a combination of a Metamod:Source plugin (C++) and small SourceMod helpers (SourcePawn).
 
 ## Status
 
-- ✅ **Phase 1**: Bots joinen den Server, spawnen ins richtige Team (Suiciders / Survivors)
-- ✅ **Phase 2**: Autonomes Verhalten — laufen, zielen, schießen, sich selbst sprengen, respawnen
-- ✅ Aim-Streuung + Reaktionszeit
-- ✅ Ziel-Aufteilung (Round-Robin), dynamisches Retargeting nach Bedrohung
-- ✅ Stuck-Detection mit Push-Recovery (schiebt Physik-Props beiseite)
-- ✅ Survivor-Munitionssuche
-- ✅ Line-of-Sight-Check vor Schuss
-- ✅ Quota-System (Bot-Server-Auffüllung)
-- ✅ Difficulty-Presets (`easy`/`medium`/`hard`)
-- ✅ Waypoint-System mit In-Game-Editor + Visualisierung
-- ⏳ Vollständige A\*-Navigation (Waypoints sind aktuell "nearest-neighbor", nicht graphbasiert)
+- ✅ **Phase 1**: Bots join the server and spawn into the correct team (Suiciders / Survivors)
+- ✅ **Phase 2**: Autonomous behavior — movement, aim, fire, self-detonation, respawn
+- ✅ Aim noise + reaction-time simulation
+- ✅ Dynamic target re-evaluation (always closest enemy, with anti-jitter hysteresis)
+- ✅ Stuck detection with 360° radial-push recovery
+- ✅ Auto-jump during stuck recovery (mantle curbs)
+- ✅ Survivor ammunition-seeking behavior
+- ✅ Line-of-sight check before firing / detonating
+- ✅ Quota system (auto-fill server with bots)
+- ✅ Difficulty presets (`easy`/`medium`/`hard`)
+- ✅ Waypoint system with in-game recorder + visualizer
+- ✅ **Direct VPhysics push** — bots can shove physics props (bushes, crates) realistically (forensically reverse-engineered)
+- ✅ Per-prop "curb hop" — props stuck on small lips get a one-shot vertical boost
+- ⏳ Full A\* pathfinding (waypoints currently use nearest-neighbor heuristic)
 
-## Architektur
+## Architecture
 
-Suicide Survival ist eine 2008er HL2:DM-Mod mit eigener `server.dll`, ohne öffentlichen Quellcode. Das macht Bots überraschend schwer:
+Suicide Survival is a 2008 HL2:DM mod with a custom closed-source `server.dll`. This makes botting unexpectedly painful:
 
-- SourceMod-Hooks installieren sich nicht zuverlässig (kein passendes Gamedata-Match)
-- `engine->CreateFakeClient()` setzt `FL_FAKECLIENT` nicht zuverlässig auf der Player-Entity → `IBotManager::GetBotController()` gibt NULL zurück
-- `IBotManager::CreateBot()` ist im Mod kaputt (crasht beim Spawn auf ungültiger Position)
-
-Lösungspfad:
-1. **Kleines SourceMod-Plugin** (`ss_flagfix.smx`) hookt `OnClientPutInServer` und setzt `FL_FAKECLIENT` per `SetEntProp` auf `m_fFlags` — damit `IsBot()` true zurückgibt und Controller verfügbar werden.
-2. **C++ Metamod-Plugin** (`ss_bots_mm.dll`) macht den Rest: Bot-Spawn via `engine->CreateFakeClient`, Antrieb via `IBotController::RunPlayerMove(CBotCmd)` jeden Tick.
+| Obstacle | Workaround |
+|---|---|
+| SourceMod hooks don't install reliably (no matching gamedata) | Drive bots from a Metamod plugin instead |
+| `engine->CreateFakeClient()` doesn't set `FL_FAKECLIENT` on the player entity → `IBotManager::GetBotController()` returns NULL | Small SourceMod plugin (`ss_flagfix.smx`) hooks `OnClientPutInServer` and sets the flag directly via `SetEntProp` |
+| `IBotManager::CreateBot()` crashes the mod | Use only `engine->CreateFakeClient()` + flag-fix |
+| No SDKCall support — `AcceptEntityInput`, `TeleportEntity`, `ActivateEntity` all fail | Bypass entirely; use direct netprop writes and direct vphysics calls |
+| Engine's `PerformObstaclePushaway` isn't compiled into SS, so bots can't shove props | Read `m_pPhysicsObject` from the prop's datamap (via `FindDataMapInfo`/`GetEntData`), call `IPhysicsObject::AddVelocity()` directly from the MM plugin |
+| Which `IPhysicsObject` interface version does SS use? V30 or V32? | Both are included in the SDK; runtime diagnostic compares Mass values to identify the right vtable layout (V32 in SS's case) |
 
 ```
 Suicide Survival Server
-├── server.dll  (Custom 2008, keine Sources)
-├── addons/metamod/             ← Metamod:Source 1.11
-├── addons/sourcemod/           ← SourceMod 1.11
-│   └── plugins/ss_flagfix.smx  ← FL_FAKECLIENT-Setter
-├── addons/ss_bots_mm.dll       ← unser Bot-Plugin
-└── addons/metamod/ss_bots_mm.vdf
+├── bin/server.dll              (Custom 2008, no sources — unchanged)
+├── addons/
+│   ├── metamod.vdf             ← loads MM:S
+│   ├── metamod/                ← Metamod:Source 1.11
+│   │   └── ss_bots_mm.vdf      ← loads our plugin
+│   ├── ss_bots_mm.dll          ← C++ MM plugin (this project)
+│   └── sourcemod/              ← SourceMod 1.11
+│       └── plugins/
+│           ├── ss_flagfix.smx     ← FL_FAKECLIENT setter (essential)
+│           ├── ss_botpush.smx     ← VPhysics push driver
+│           └── ss_propobserve.smx ← forensic prop observer (optional)
 ```
 
-## Verzeichnis-Layout
+## Repository layout
 
 ```
 suicide_survival_bots/
-├── README.md                  (diese Datei)
+├── README.md                   (this file, English)
+├── README.de.md                (German translation)
+├── LICENSE                     (PolyForm Noncommercial 1.0.0 — our code)
 ├── .gitignore
-├── ss_bots_mm/                ← unsere Plugin-Sources (in git)
+├── ss_bots_mm/                 ← MM plugin sources (in git)
 │   ├── ss_bots_mm.cpp
 │   ├── ss_bots_mm.h
 │   ├── engine_wrappers.h
@@ -56,174 +67,235 @@ suicide_survival_bots/
 │   ├── product.version
 │   ├── AMBuildScript
 │   └── configure.py
-├── metamod-source/            ← extern, NICHT in git (siehe Setup)
-└── hl2sdk-orangebox/          ← extern, NICHT in git (siehe Setup)
+├── sourcemod_plugins/          ← SP plugin sources (in git)
+│   ├── ss_flagfix.sp
+│   ├── ss_botpush.sp
+│   └── ss_propobserve.sp
+├── metamod-source/             ← external, NOT in git (cloned at setup)
+└── hl2sdk-orangebox/           ← external, NOT in git (cloned at setup)
 ```
 
-## Voraussetzungen
+## Build prerequisites
 
-- Windows 10/11
-- **Visual Studio 2022 Community** mit Workload "Desktop development with C++" (32-bit-Toolset reicht)
-- **Python 3.10+** mit pip
+- Windows 10 / 11
+- **Visual Studio 2022 Community** with workload "Desktop development with C++" (32-bit toolset is enough)
+- **Python 3.10+** with pip
 - **Git**
-- Eine Suicide-Survival-Installation
+- A Suicide Survival installation (Steam AppID 218 / HL2:DM-based)
 
-## Erst-Setup (einmalig)
-
-Im Repo-Root:
+## First-time setup
 
 ```cmd
-:: AMBuild-Build-System installieren
+:: Install the AMBuild build system
 pip install git+https://github.com/alliedmodders/ambuild.git --user
 
-:: Externe Abhängigkeiten klonen (NICHT in git, per .gitignore)
+:: Clone external dependencies (NOT tracked in git)
 git clone https://github.com/alliedmodders/metamod-source.git
 git clone --branch orangebox https://github.com/alliedmodders/hl2sdk.git hl2sdk-orangebox
 
-:: Wichtig: metamod-source auf v16-API-kompatiblen Commit zurücksetzen
-::          (passt zur Metamod-Installation in der Mod, dev-Build 1221)
+:: Important: Metamod:Source must be on a v16-API-compatible commit
+::            (matches the Metamod binary inside the mod, dev-build 1221)
 cd metamod-source
 git fetch --unshallow
 git checkout 4fe356b
 cd ..
 ```
 
-## Plugin bauen
+## Building the MM plugin
 
-Im **VS 2022 x86 Native Tools Command Prompt** (wichtig — nicht die normale Konsole):
+In a **VS 2022 x86 Native Tools Command Prompt** (important — not a regular cmd):
 
 ```cmd
 cd ss_bots_mm
 mkdir build
 cd build
 python ..\configure.py --sdks=ep2 --enable-optimize
-%APPDATA%\..\Local\Packages\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\LocalCache\local-packages\Python313\Scripts\ambuild.exe
+ambuild
 ```
 
-(Pfad zu `ambuild.exe` evtl. anpassen je nach Python-Installation.)
+Success leaves `build/ss_bots_mm/ss_bots_mm.dll` (~800 KB).
 
-Erfolgreicher Build legt `build/ss_bots_mm/ss_bots_mm.dll` an.
+## Building the SourcePawn plugins
 
-## In den Mod kopieren
-
-Pfad anpassen falls bei dir anders. Beispiel:
+The SourceMod compiler `spcomp.exe` lives in `<mod>/addons/sourcemod/scripting/`. After copying the `.sp` files there:
 
 ```cmd
-set SS_DIR=C:\Spiele\GameVault\Installations\(1)Suicide Survival\Files\SuicideSurvival\SuicideSurvival
+cd "<mod>\addons\sourcemod\scripting"
+spcomp.exe ss_flagfix.sp     -o "..\plugins\ss_flagfix.smx"
+spcomp.exe ss_botpush.sp     -o "..\plugins\ss_botpush.smx"
+spcomp.exe ss_propobserve.sp -o "..\plugins\ss_propobserve.smx"
+```
 
-:: Plugin-Binary
-copy /y ss_bots_mm\ss_bots_mm.dll                    "%SS_DIR%\addons\"
+## Installing into the mod
 
-:: VDF-Loader (einmalig)
+Adjust the path as needed:
+
+```cmd
+set SS_DIR=C:\path\to\SuicideSurvival\SuicideSurvival
+
+copy /y ss_bots_mm\build\ss_bots_mm\ss_bots_mm.dll   "%SS_DIR%\addons\"
 copy /y ss_bots_mm\ss_bots_mm.vdf                    "%SS_DIR%\addons\metamod\"
+copy /y sourcemod_plugins\ss_flagfix.sp              "%SS_DIR%\addons\sourcemod\scripting\"
+copy /y sourcemod_plugins\ss_botpush.sp              "%SS_DIR%\addons\sourcemod\scripting\"
+copy /y sourcemod_plugins\ss_propobserve.sp          "%SS_DIR%\addons\sourcemod\scripting\"
+:: Then compile the .sp files as shown above.
 ```
 
-`addons/metamod.vdf` (für Metamod selbst) und `addons/sourcemod/plugins/ss_flagfix.smx` müssen separat installiert sein. Siehe Memory-Notizen in `.claude/memories/` für die initiale Setup-Beschreibung.
+Plus you need Metamod:Source and SourceMod themselves installed in the mod — see [Distribution](#distribution--github-release) below.
 
-## Verwendung im Spiel
+## In-game usage
 
-Nach dem Map-Load `meta list` zeigt:
+After loading a map, `meta list` should show:
 
 ```
-[01] SourceMod
-[02] Suicide Survival Bots (MM)  1.4.0   by ss_bots
-[03] SDK Tools
+[01] SourceMod              1.11.0  by AlliedModders LLC
+[02] Suicide Survival Bots (MM)  2.0.0   by ss_bots
+[03] SDK Tools              1.11.0  by AlliedModders LLC
 ```
 
-### Konsolen-Befehle
+Run **`ss_bot_help`** in the console at any time for a complete categorized command reference.
 
-| Befehl | Beschreibung |
+### Most-used commands
+
+| Command | Description |
 |---|---|
-| `ss_bot_add [survivor\|suicider\|auto]` | Einzelnen Bot hinzufügen |
-| `ss_bot_addmany <n> [team]` | Mehrere Bots auf einmal |
-| `ss_bot_kickall` | Alle vom Plugin gespawnten Bots kicken |
-| `ss_bot_list` | Aktuelle Bots + Status anzeigen |
-| `ss_bot_ai [0\|1]` | KI an/aus (Bots bleiben Dummys bei 0) |
-| `ss_bot_preset easy\|medium\|hard` | Schwierigkeitsgrad als Preset |
-| `ss_waypoint_trace [0\|1]` | Auto-Waypoint-Aufzeichnung beim Laufen |
-| `ss_waypoint_visible [0\|1]` | Waypoints als grüne Boxen anzeigen |
-| `ss_waypoint_add` | Einzelnen Waypoint an deiner Position |
-| `ss_waypoint_save` | Waypoints in Datei speichern |
-| `ss_waypoint_clear` | Alle Waypoints im RAM löschen |
-| `ss_waypoint_reload` | Aus Datei neu laden |
-| `ss_waypoint_list` | Alle Waypoints listen |
+| `ss_bot_add [survivor\|suicider\|auto]` | Add one bot |
+| `ss_bot_addmany <n> [team]` | Add several |
+| `ss_bot_kickall` | Kick every bot we spawned |
+| `ss_bot_list` | List bots + state |
+| `ss_bot_ai [0\|1]` | Toggle AI |
+| `ss_bot_preset easy\|medium\|hard` | Difficulty preset |
+| `ss_waypoint_trace [0\|1]` | Auto-record waypoints while you walk |
+| `ss_waypoint_visible [0\|1]` | Render waypoints as boxes |
+| `ss_waypoint_save` | Persist waypoints to disk |
+| `ss_bot_trail [0\|1]` | Color-coded breadcrumb trail per bot |
+| `ss_botpush_status` | Show push parameters |
+| `ss_botpush_debug 0\|1` | Verbose push log |
 
-### Wichtige cvars (Auswahl)
+### Selected cvars
 
-| ConVar | Default | Bedeutung |
+| ConVar | Default | Meaning |
 |---|---|---|
-| `ss_bot_quota` | 0 | Auto-Auffüllung auf N Spieler (0 = aus) |
-| `ss_bot_quota_team` | auto | Quota-Bot-Team |
-| `ss_bot_aim_error_deg` | 2.0 | Max. Aim-Streuung beim Ziel-Acquire |
-| `ss_bot_reaction_ticks` | 15 | Frames Wartezeit vor erstem Schuss |
-| `ss_bot_los_check` | 1 | LOS-Prüfung vor Schuss/Detonation |
-| `ss_bot_target_assign` | 1 | Round-Robin-Zielaufteilung Suiciders |
-| `ss_bot_retarget_threat_range` | 500 | Wechsel zu nächstem Feind in dieser Range |
-| `ss_bot_target_hold_ticks` | 20 | Hysterese: Min-Halten eines Ziels |
-| `ss_bot_suicider_speed` | 320 | Suicider-Vorwärts-Speed |
-| `ss_bot_suicider_detonate_range` | 220 | Distanz für Selbst-Detonation |
-| `ss_bot_suicider_sprint` | 1 | IN_SPEED beim Annähern |
-| `ss_bot_suicider_sprint_range` | 900 | Sprint nur unter dieser Distanz |
-| `ss_bot_survivor_fire_range` | 2000 | Max. Schuss-Distanz Survivor |
-| `ss_bot_survivor_backup_range` | 500 | Distanz, ab der Survivor zurückweicht |
-| `ss_bot_ammo_low_threshold` | 2 | Bolt-Anzahl, ab der Ammo-Suche startet |
-| `ss_bot_ammo_search_radius` | 5000 | Radius für Ammo-Pickup-Suche |
-| `ss_bot_stuck_min_move` | 2.0 | Min-Bewegung zwischen Stuck-Checks |
-| `ss_bot_stuck_progress_min` | 8.0 | Min-Fortschritt zum Ziel |
-| `ss_bot_stuck_pushable_multiplier` | 3 | Toleranz-Faktor gegen pushable Props |
-| `ss_bot_stuck_push_nudge` | 3.0 | Push-Geschwindigkeit im Recovery (u/Tick) |
-| `ss_bot_waypoints_enabled` | 0 | Waypoint-Navigation an/aus |
+| `ss_bot_quota` | 0 | Auto-fill server up to N players (0 = off) |
+| `ss_bot_aim_error_deg` | 2.0 | Peak aim error in degrees |
+| `ss_bot_reaction_ticks` | 15 | Reaction delay before first shot |
+| `ss_bot_los_check` | 1 | Require LOS before firing |
+| `ss_bot_target_assign` | 0 | 0 = always nearest, 1 = round-robin distribution |
+| `ss_bot_suicider_detonate_range` | 220 | Detonation distance |
+| `ss_bot_survivor_fire_range` | 2000 | Survivor max fire range |
+| `ss_botpush_vel_per_tick` | 80 | Push velocity per tick (u/s) |
+| `ss_botpush_radius` | 75 | Push sphere radius |
+| `ss_botpush_curb_boost` | 200 | Vertical hop when prop stuck on curb |
+| `ss_botpush_stuck_ticks` | 10 | Ticks before bot is flagged stuck → 360° radial push |
 
-`developer 1` ggf. setzen falls Waypoint-Visualisierung unsichtbar bleibt.
-
-## Workflows
-
-### Spielfertigen Server starten
+## Recording waypoints for a new map
 
 ```
-ss_bot_preset medium
-ss_bot_quota 8
-```
-
-### Waypoints für eine Map setzen (per Trace)
-
-```
-ss_bot_ai 0                    # KI aus, damit kein Chaos
-ss_waypoint_clear
+ss_bot_ai 0                    # disable AI so nothing chases you
 ss_waypoint_visible 1
-ss_waypoint_trace 1            # Aufzeichnung an
-# ... wichtige Pfade ablaufen, alle ~96u wird automatisch ein Punkt gesetzt ...
-ss_waypoint_trace 0            # pausieren falls nötig
-ss_waypoint_save               # in Datei
-ss_bot_waypoints_enabled 1     # Bots dürfen sie nutzen
-ss_bot_ai 1                    # KI wieder an
+ss_waypoint_trace 1            # start recording
+# walk the map — focus on chokepoints, doorways, corners, narrow passes
+ss_waypoint_trace 0            # stop
+ss_waypoint_save               # write to disk
+ss_bot_ai 1
 ```
 
-Speicherort: `<mod>/addons/ss_bots_mm/waypoints/<mapname>.txt` — direkt mit Editor anpassbar.
+File: `<mod>/addons/sourcemod/data/ss_bots_waypoints/<mapname>.txt`
+
+**Placement strategy**: we don't have A\* pathfinding. The bot picks the nearest waypoint toward its target and walks at it. Bots with line-of-sight to their target skip the waypoint network entirely. **So only place waypoints where bots would otherwise get stuck** — corners, around obstacles, doorways. Don't carpet wide-open areas; it adds overhead and can cause detours.
+
+## Distribution / GitHub release
+
+### License situation
+
+| Component | License | Can we bundle in our release? |
+|---|---|---|
+| Our plugin code (this repo) | PolyForm Noncommercial 1.0.0 (see `LICENSE`) | ✅ Yes — `LICENSE` file must travel with every copy, see "Required Notice" in `LICENSE` |
+| Metamod:Source binary | GPL v3 + Valve exception | ✅ Yes — must include MM:S `LICENSE.txt` + link to source |
+| SourceMod binary | GPL v3 + Valve exception | ✅ Yes — must include SM `LICENSE` + link to source |
+| HL2 SDK | Valve SDK license | ❌ No (developer-only, also not needed at runtime) |
+| Suicide Survival mod files | 2nd Sky proprietary | ❌ No — users provide their own copy |
+
+**About our PolyForm Noncommercial license**: anyone can use, modify, and redistribute this for personal / hobby / educational use — including bundling with the noncommercial mods/tools listed above. Selling it or rolling it into a commercial product is not permitted. The license's "Required Notice" must travel with every copy (a one-line attribution pointing back to the source).
+
+**About GPL bundling with our PolyForm code**: there is no conflict. GPL only triggers if MM:S/SM source code becomes part of a derived work that we then distribute. We don't ship MM:S/SM source — we just ship their compiled binaries next to ours, and each binary is an independent program loaded by the engine. That's "aggregate distribution" and is fine under both GPL and PolyForm.
+
+**Recommendation**: link to the official Metamod:Source and SourceMod downloads in your release notes rather than bundling them. Reasons: (a) users get the freshest version and security fixes, (b) you avoid having to push a new release every time MM/SM update, (c) you sidestep any GPL-compliance edge cases.
+
+If you do want a one-click "drop-in" bundle, include:
+- The `LICENSE` / `LICENSE.txt` from each project
+- A clear note in your `README` about each component's origin and a link to its source
+- The exact version you bundled (so users can see what they're getting)
+
+### Files to ship in the release ZIP
+
+A minimal **runtime bundle** for end-users (the "just drop into your mod folder" archive) is:
+
+```
+ss_bots_release/
+├── README.md                          ← yours, explaining what to do
+├── LICENSE                            ← yours (MIT)
+├── THIRD-PARTY-LICENSES.md            ← MM:S + SM license notices if bundling them
+└── addons/
+    ├── ss_bots_mm.dll                 ← compiled MM plugin (x86, 32-bit)
+    ├── metamod/
+    │   └── ss_bots_mm.vdf             ← MM loader for our plugin
+    └── sourcemod/
+        ├── scripting/
+        │   ├── ss_flagfix.sp          ← source (so users can re-compile)
+        │   ├── ss_botpush.sp
+        │   └── ss_propobserve.sp
+        └── plugins/
+            ├── ss_flagfix.smx         ← compiled SP plugin
+            ├── ss_botpush.smx
+            └── ss_propobserve.smx
+```
+
+A separate **source bundle** (GitHub auto-generates this for tagged releases):
+
+```
+ss_bots_mm/        — full MM plugin source
+sourcemod_plugins/ — .sp sources
+README.md          README.de.md   LICENSE   .gitignore
+```
+
+### Optional: bundle Metamod:Source + SourceMod too
+
+If you want a true one-archive install, add their distribution archives unzipped into the same `addons/` tree:
+
+```
+addons/
+├── metamod.vdf                          ← from MM:S download
+├── metamod/                             ← from MM:S download
+│   ├── bin/server.dll                   ← MM:S core binary
+│   └── ...
+├── sourcemod/                           ← from SM download
+│   ├── bin/...
+│   ├── extensions/...
+│   ├── gamedata/...
+│   └── ...
+└── (our files as above)
+```
+
+Include the redistributed projects' `LICENSE` files inside their respective folders. State the bundled versions in your `THIRD-PARTY-LICENSES.md` and link to their source repos.
 
 ## Troubleshooting
 
-**`meta list` zeigt das Plugin nicht** — VDF nicht im richtigen Ordner. Muss `addons/metamod/ss_bots_mm.vdf` sein, nicht `addons/ss_bots_mm.vdf`.
+| Symptom | Fix |
+|---|---|
+| `meta list` doesn't show the plugin | `ss_bots_mm.vdf` must be in `addons/metamod/`, not `addons/` |
+| Loads but says "Plugin requires newer Metamod version (17 > 16)" | Wrong Metamod build. `git checkout 4fe356b` in `metamod-source/` and rebuild |
+| Bots don't move (`ctrl=no` in `ss_bot_list`) | `ss_flagfix.smx` isn't running. Check `sm plugins list` |
+| Props don't move when bots push | Run `ss_botpush_status` — `mode` must be `velocity` (force-mode is dampened to zero in SS) |
+| `ss_botpush_dumpptr` says "Data field m_pPhysicsObject is not an integer (11)" | Plugin out of date; recompile current `ss_botpush.sp` which uses `FindDataMapInfo` |
+| Bots clip through trees / unpushable objects | Don't increase `ss_botpush_radius` past ~100; large values cause false-positive collisions |
+| Bots get stuck between two props | Should auto-recover via 360° push after `ss_botpush_stuck_ticks` (default 10). Lower it to react faster |
 
-**Plugin lädt mit "Plugin requires newer Metamod version (17 > 16)"** — installierte Metamod-Build hat API v16. `metamod-source` auf Commit `4fe356b` checkouten und neu bauen (siehe Setup).
+## Credits & history
 
-**Bots bewegen sich nicht (`ctrl=no` in `ss_bot_list`)** — `ss_flagfix.smx` läuft nicht. Mit `sm plugins list` prüfen. SourceMod muss vor unserem Plugin geladen sein. Map neu laden hilft.
+- **Plugin code**: PolyForm Noncommercial 1.0.0 — written by Mayo0x0 with the help of Claude (Anthropic)
+- **Base scaffolding**: Metamod:Source sample plugin (zlib/MIT-like, AlliedModders LLC)
+- **HL2 SDK**: Valve Corporation (build-time only)
+- **Suicide Survival mod**: 2nd Sky (2008) — not redistributed by this project
 
-**`CreateBot` crasht** — bekannt: `IBotManager::CreateBot` der SS-`server.dll` ist defekt. Wir verwenden ausschließlich `engine->CreateFakeClient` + Flag-Fix.
-
-**Bots zwischen zwei Bäumen festgenagelt** — sollte mit v1.4 nicht mehr passieren. Falls doch: `ss_bot_stuck_debug 1` aktivieren, Logs prüfen. `ss_bot_stuck_push_nudge` testweise erhöhen (z.B. auf 5).
-
-## Lizenz / Credits
-
-- Plugin-Code: Public Domain
-- Basis: Metamod:Source Sample Plugin (Public Domain, AlliedModders LLC)
-- HL2 SDK: Valve Corporation
-- Suicide Survival Mod: 2nd Sky (2008)
-
-## Roadmap (mögliche nächste Schritte)
-
-- A\*-Pfadfindung über Waypoint-Graph statt Nearest-Heuristik
-- Suicider-Camouflage (Crouchen während Annäherung)
-- Bot-Namen-Pool (statt nur `Shrub_NN` / `Gnome_NN`)
-- Squad-Koordination (Survivors decken Sektoren ab)
-- "Hearing"-Simulation (Bots reagieren auf Schuss-Geräusche von Teamkollegen)
+This project is the result of a long forensic reverse-engineering session — the README in `docs/` walks through how we discovered SS uses the V32 vphysics interface, how we identified `m_pPhysicsObject` as a `FIELD_CUSTOM` datamap entry, and why `ApplyForceCenter` doesn't work on SS-spawned props (sleeping objects ignore force impulses, so we use `AddVelocity` instead).
