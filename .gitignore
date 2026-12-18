@@ -58,3 +58,6 @@ Build Commands.txt
 # Release bundler output (build_release.bat)
 /ss_bots_v*/
 /ss_bots_v*.zip
+
+# Python bytecode (tools/)
+__pycache__/
