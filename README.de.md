@@ -188,6 +188,20 @@ Nach dem Map-Load zeigt `meta list`:
 | `ss_botpush_curb_boost` | 200 | Vertikal-Hop wenn Prop am Bordstein hängt |
 | `ss_botpush_stuck_ticks` | 10 | Ticks bis Bot als stuck markiert → 360°-Radial-Push |
 
+## Waypoints automatisch erzeugen
+
+```
+ss_waypoint_generate           # Flutfüllung ab Spawnpunkten + lebenden Spielern (Abstand: ss_bot_waypoint_gen_spacing, Standard 128)
+ss_waypoint_visible 1          # Boxen + gelbe Verbindungen prüfen
+ss_waypoint_save
+```
+
+Der Generator tastet sich von jedem Spawnpunkt (`info_player_*`) und jedem lebenden Spieler aus im Raster nach außen. Ein Rasterschritt wird übernommen, wenn eine Spieler-Box hindurchpasst (eben oder über eine Stufe/Kante bis 72 u), auf begehbarem Boden landet (Neigung <= 45°, Absturz <= 200 u, kein Wasser) und ein Spieler dort stehen kann. Spieler und schiebbare Props werden ignoriert. Die aktuellen Waypoints werden ersetzt und erst mit `ss_waypoint_save` gespeichert.
+
+Mit `ss_bot_waypoints_enabled 1` und `ss_bot_waypoint_autogen 1` (Standard) wird für eine Map **ohne** Waypoint-Datei im ersten Frame automatisch erzeugt und gespeichert. Einmal pro Map gibt es dabei einen kurzen Ruckler.
+
+Nicht erkannt werden: Türen, Leitern, Wege, die nur per Sprung gehen, Schadenszonen (`trigger_hurt`). Diese Stellen mit dem Recorder unten von Hand korrigieren. Meldet das Log das Limit von 2048 Waypoints, `ss_bot_waypoint_gen_spacing` erhöhen.
+
 ## Waypoints für eine neue Map aufnehmen
 
 ```

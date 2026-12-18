@@ -188,6 +188,20 @@ Run **`ss_bot_help`** in the console at any time for a complete categorized comm
 | `ss_botpush_curb_boost` | 200 | Vertical hop when prop stuck on curb |
 | `ss_botpush_stuck_ticks` | 10 | Ticks before bot is flagged stuck → 360° radial push |
 
+## Generating waypoints automatically
+
+```
+ss_waypoint_generate           # flood-fill from spawn points + live players (spacing: ss_bot_waypoint_gen_spacing, default 128)
+ss_waypoint_visible 1          # check boxes + yellow links
+ss_waypoint_save
+```
+
+The generator walks a grid outward from every spawn point (`info_player_*`) and live player. A grid step is accepted when a player hull fits (flat, or up a step/ledge of at most 72 u), lands on walkable floor (slope <= 45 deg, drop <= 200 u, no water) and a player can stand there. Players and pushable props are ignored. It replaces the current set and is not saved until `ss_waypoint_save`.
+
+With `ss_bot_waypoints_enabled 1` and `ss_bot_waypoint_autogen 1` (default), a map **without** a waypoint file gets generated and saved automatically on its first frame. Expect a short hitch once per map.
+
+Not detected: doors, ladders, jump-only routes, damage triggers (`trigger_hurt`). Fix those spots by hand with the recorder below. If the log says it hit 2048 waypoints, raise `ss_bot_waypoint_gen_spacing`.
+
 ## Recording waypoints for a new map
 
 ```

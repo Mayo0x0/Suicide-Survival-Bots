@@ -122,6 +122,7 @@ public: // waypoint system
 	Vector Waypoints_Get(int idx);
 	void Waypoints_BuildGraph();
 	int  Waypoints_NextOnPath(const Vector &myPos, const Vector &targetPos); // node, -1 no route, -2 at goal
+	int  Waypoints_Generate(float spacing); // flood-fill from spawn points; returns waypoints added
 
 	// State (public so console-command callbacks can reach it)
 	bool    m_bIsOurBot[MAX_SS_PLAYERS];
@@ -181,6 +182,7 @@ public: // waypoint system
 	int     m_WpLinks[MAX_WAYPOINTS][MAX_WP_LINKS];
 	int     m_WpLinkCount[MAX_WAYPOINTS];
 	bool    m_bWpGraphDirty;                 // links rebuilt lazily after any waypoint change
+	bool    m_bAutoGenDone;                  // autogen tried (or waypoint file existed) for this map
 	char    m_szLoadedMap[64];
 };
 

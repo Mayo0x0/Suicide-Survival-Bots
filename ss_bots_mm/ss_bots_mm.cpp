@@ -183,6 +183,10 @@ ConVar ss_bot_waypoint_link_distance("ss_bot_waypoint_link_distance", "256", 0,
 	"Max distance (u) between two waypoints for an automatic A* link (needs a clear player-hull trace).");
 ConVar ss_bot_waypoint_repath_ticks("ss_bot_waypoint_repath_ticks", "33", 0,
 	"Ticks between A* route recomputations while following waypoints (33 ~= 0.5s).");
+ConVar ss_bot_waypoint_autogen("ss_bot_waypoint_autogen", "1", 0,
+	"If waypoints are enabled and the map has no waypoint file, generate one by flood-fill (once per map) and save it.");
+ConVar ss_bot_waypoint_gen_spacing("ss_bot_waypoint_gen_spacing", "128", 0,
+	"Grid spacing (u) for ss_waypoint_generate / autogen. Smaller = denser, max 2048 waypoints per map.");
 ConVar ss_bot_waypoint_bias("ss_bot_waypoint_bias", "1.5", 0,
 	"Scoring multiplier for waypoint-to-target distance when picking next WP.");
 
@@ -322,7 +326,7 @@ bool SSBotsPlugin::Hook_LevelInit(const char *pMapName, char const *pMapEntities
 	if (pMapName && *pMapName) {
 		strncpy(m_szLoadedMap, pMapName, sizeof(m_szLoadedMap) - 1);
 		m_szLoadedMap[sizeof(m_szLoadedMap) - 1] = '\0';
-		Waypoints_LoadForMap(pMapName);
+		m_bAutoGenDone = Waypoints_LoadForMap(pMapName); // existing file wins over autogen
 	}
 	RETURN_META_VALUE(MRES_IGNORED, true);
 }
@@ -875,6 +879,126 @@ int SSBotsPlugin::Waypoints_NextOnPath(const Vector &myPos, const Vector &target
 	return -2;
 }
 
+//----------------------------------------------------------------------
+// Automatic waypoint generation (flood-fill over walkable floor)
+//----------------------------------------------------------------------
+
+static const float kGenMaxDrop   = 200.0f; // deeper drops hurt / can't be climbed back
+static const float kGenMinNormal = 0.7f;   // floor normal.z >= 0.7 ~ slope <= 45 deg
+
+static void GenHullTrace(const Vector &from, const Vector &to, float top, trace_t &tr)
+{
+	Ray_t ray;
+	ray.Init(from, to, Vector(-16.0f, -16.0f, 0.0f), Vector(16.0f, 16.0f, top));
+	CWaypointLinkFilter filter;
+	enginetrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+}
+
+// Drops a standing hull from `from` straight down. True + `outFloor` if it
+// lands on walkable, dry floor within maxDrop where a player can stand.
+static bool GenFindFloor(const Vector &from, float maxDrop, Vector &outFloor)
+{
+	trace_t tr;
+	GenHullTrace(from, from - Vector(0, 0, maxDrop), 54.0f, tr);
+	if (tr.startsolid || tr.fraction >= 1.0f) return false;
+	if (tr.plane.normal.z < kGenMinNormal) return false;
+	Vector floor = tr.endpos;
+
+	trace_t stand;
+	GenHullTrace(floor + Vector(0, 0, 1), floor + Vector(0, 0, 1), 71.0f, stand);
+	if (stand.startsolid) return false;
+
+	if (enginetrace->GetPointContents(floor + Vector(0, 0, 8)) & (CONTENTS_WATER | CONTENTS_SLIME))
+		return false;
+	outFloor = floor;
+	return true;
+}
+
+// Can a player get from floor point p one grid step along `step`? Tries a
+// flat move at step height first, then a raised move (stairs / ledges up to
+// kWpMaxRise). Lands on the floor below the end of the move.
+static bool GenStep(const Vector &p, const Vector &step, Vector &outFloor)
+{
+	const float heights[2] = { 18.0f, kWpMaxRise };
+	for (int h = 0; h < 2; h++) {
+		Vector start = p + Vector(0, 0, heights[h]);
+		trace_t tr;
+		if (h > 0) {
+			GenHullTrace(p + Vector(0, 0, 18.0f), start, 54.0f, tr); // headroom to climb
+			if (tr.startsolid || tr.fraction < 1.0f) return false;
+		}
+		GenHullTrace(start, start + step, 54.0f, tr);
+		if (tr.startsolid || tr.fraction < 1.0f) continue;
+		return GenFindFloor(start + step, heights[h] + kGenMaxDrop, outFloor);
+	}
+	return false;
+}
+
+int SSBotsPlugin::Waypoints_Generate(float spacing)
+{
+	if (!enginetrace) return 0;
+	if (spacing < 32.0f) spacing = 32.0f;
+	int before = m_iWaypointCount;
+	float dedupXY2 = (spacing * 0.5f) * (spacing * 0.5f);
+
+	// Already covered? Same floor level (|dz| < 40) within half a grid step.
+	auto covered = [&](const Vector &v) {
+		for (int i = 0; i < m_iWaypointCount; i++) {
+			float dx = m_Waypoints[i].x - v.x, dy = m_Waypoints[i].y - v.y;
+			if (dx*dx + dy*dy < dedupXY2 && fabsf(m_Waypoints[i].z - v.z) < 40.0f) return true;
+		}
+		return false;
+	};
+
+	// Seeds: spawn points + every live player (covers maps with odd spawn classnames).
+	static Vector seeds[MAX_EDICTS];
+	int nSeeds = 0;
+	int maxEnts = gpGlobals->maxEntities;
+	for (int i = 1; i < maxEnts && nSeeds < MAX_EDICTS; i++) {
+		edict_t *e = PEntityOfEntIndex(i);
+		if (!e || e->IsFree()) continue;
+		const char *cls = e->GetClassName();
+		bool isPlayer = (i <= gpGlobals->maxClients);
+		if (!isPlayer && (!cls || strncmp(cls, "info_player_", 12) != 0)) continue;
+		if (isPlayer) {
+			IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
+			if (!pi || pi->IsDead()) continue;
+			seeds[nSeeds++] = pi->GetAbsOrigin();
+		} else if (e->GetCollideable()) {
+			seeds[nSeeds++] = e->GetCollideable()->GetCollisionOrigin();
+		}
+	}
+
+	// Breadth-first: m_Waypoints doubles as the queue (indices before..count).
+	int queueHead = m_iWaypointCount;
+	for (int s = 0; s < nSeeds && m_iWaypointCount < MAX_WAYPOINTS; s++) {
+		Vector floor;
+		if (!GenFindFloor(seeds[s] + Vector(0, 0, 16.0f), 256.0f, floor)) continue;
+		if (covered(floor)) continue;
+		m_Waypoints[m_iWaypointCount++] = floor;
+
+		while (queueHead < m_iWaypointCount && m_iWaypointCount < MAX_WAYPOINTS) {
+			Vector p = m_Waypoints[queueHead++];
+			for (int d = 0; d < 8 && m_iWaypointCount < MAX_WAYPOINTS; d++) {
+				static const int dirs[8][2] = { {1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1} };
+				Vector step(dirs[d][0] * spacing, dirs[d][1] * spacing, 0.0f);
+				Vector next;
+				if (!GenStep(p, step, next)) continue;
+				if (covered(next)) continue;
+				m_Waypoints[m_iWaypointCount++] = next;
+			}
+		}
+	}
+	m_bWpGraphDirty = true;
+	for (int i = 0; i < MAX_SS_PLAYERS; i++) m_iFollowingWaypoint[i] = -1;
+
+	int added = m_iWaypointCount - before;
+	Msg("[SS Bots] generated %d waypoint(s) from %d seed(s), spacing %.0f%s\n",
+		added, nSeeds, spacing,
+		m_iWaypointCount >= MAX_WAYPOINTS ? " -- HIT MAX_WAYPOINTS, raise ss_bot_waypoint_gen_spacing" : "");
+	return added;
+}
+
 //======================================================================
 // Bot management
 //======================================================================
@@ -997,6 +1121,13 @@ void SSBotsPlugin::Hook_GameFrame(bool simulating)
 
 	// Waypoint tracing / visualization — run independently of AI.
 	UpdateWaypointTrace();
+
+	if (!m_bAutoGenDone && m_iWaypointCount == 0
+		&& ss_bot_waypoints_enabled.GetInt() && ss_bot_waypoint_autogen.GetInt()) {
+		m_bAutoGenDone = true;
+		if (Waypoints_Generate(ss_bot_waypoint_gen_spacing.GetFloat()) > 0)
+			Waypoints_SaveForMap();
+	}
 	SampleBotTrails();
 
 	// Shared throttled redraw for waypoints + bot trails.
@@ -1883,6 +2014,18 @@ CON_COMMAND(ss_waypoint_clear, "Clear all waypoints (not saved)")
 	Msg("[SS Bots] Waypoints cleared.\n");
 }
 
+CON_COMMAND(ss_waypoint_generate, "Replace waypoints with an automatic flood-fill from spawn points: ss_waypoint_generate [spacing]. Not saved until ss_waypoint_save.")
+{
+#if SOURCE_ENGINE <= SE_DARKMESSIAH
+	CCommand args;
+#endif
+	float spacing = (args.ArgC() >= 2) ? (float)atof(args.Arg(1))
+	                                   : ss_bot_waypoint_gen_spacing.GetFloat();
+	g_SSBotsPlugin.Waypoints_Clear();
+	g_SSBotsPlugin.Waypoints_Generate(spacing);
+	Msg("[SS Bots] Check with ss_waypoint_visible 1, then ss_waypoint_save to keep them.\n");
+}
+
 CON_COMMAND(ss_waypoint_reload, "Reload waypoints from disk for current map")
 {
 	g_SSBotsPlugin.Waypoints_LoadForMap(g_SSBotsPlugin.m_szLoadedMap);
@@ -2149,6 +2292,8 @@ CON_COMMAND(ss_bot_help, "Show a list of all SS Bots commands and tuning cvars")
 	Msg("  ss_waypoint_trace [0|1]               Toggle auto-drop mode (walk around\n");
 	Msg("                                        with this on; waypoints are placed\n");
 	Msg("                                        every ~96 units you walk)\n");
+	Msg("  ss_waypoint_generate [spacing]        Auto-create waypoints by flood-fill from\n");
+	Msg("                                        spawn points (replaces current set)\n");
 	Msg("  ss_waypoint_add                       Manually drop ONE at your position\n");
 	Msg("  ss_waypoint_save                      Save waypoints for current map\n");
 	Msg("  ss_waypoint_reload                    Reload from disk\n");
