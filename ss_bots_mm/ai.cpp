@@ -4,6 +4,21 @@
 
 #include "bot_common.h"
 
+ConVar ss_bot_gunfire_hearing_range("ss_bot_gunfire_hearing_range", "1500", 0,
+	"Bots notice an enemy that fires a shot within this range (u), wherever they look. 0 = off.");
+ConVar ss_bot_survivor_vantage("ss_bot_survivor_vantage", "1", 0,
+	"Survivors with no known enemy move to the nearby waypoint with the widest view (needs waypoints).");
+ConVar ss_bot_vantage_radius("ss_bot_vantage_radius", "800", 0,
+	"How far (u) a Survivor walks to reach a better vantage point.");
+ConVar ss_bot_team_tactics("ss_bot_team_tactics", "0", 0,
+	"1 = Suiciders far ahead of their pack wait for it; Survivors with no known enemy stay with their group.");
+ConVar ss_bot_pack_lead("ss_bot_pack_lead", "500", 0,
+	"Team tactics: a Suicider this much (u) closer to the target than its nearest packmate waits.");
+ConVar ss_bot_pack_wait_seconds("ss_bot_pack_wait_seconds", "5", 0,
+	"Team tactics: longest a Suicider waits for its pack.");
+ConVar ss_bot_survivor_group_distance("ss_bot_survivor_group_distance", "400", 0,
+	"Team tactics: an idle Survivor farther than this (u) from its nearest teammate walks over.");
+
 //======================================================================
 // AI core: aim + movement + behavior
 //======================================================================
@@ -457,6 +472,111 @@ int SSBotsPlugin::FindNearestTarget(int client, int enemyTeam, float &outDist)
 	return FindNearestKnownEnemy(client, enemyTeam, outDist);
 }
 
+//======================================================================
+// Hearing gunfire, vantage points, team helpers
+//======================================================================
+
+// Entindex of a player's active weapon, 0 if unknown.
+int SSBotsPlugin::GetActiveWeapon(int client)
+{
+	if (m_iActiveWeaponOffset == INVALID_OFFSET) return 0;
+	edict_t *e = PEntityOfEntIndex(client);
+	CBaseEntity *ent = (e && !e->IsFree() && e->GetUnknown()) ? e->GetUnknown()->GetBaseEntity() : NULL;
+	if (!ent) return 0;
+	unsigned int handle = *(unsigned int *)((char *)ent + m_iActiveWeaponOffset);
+	int idx = (int)(handle & ((1 << 11) - 1)); // CHandle: low 11 bits = entindex
+	edict_t *we = (idx > 0 && idx < MAX_EDICTS) ? PEntityOfEntIndex(idx) : NULL;
+	return (we && !we->IsFree()) ? idx : 0;
+}
+
+int SSBotsPlugin::GetWeaponClip(int weapon)
+{
+	if (m_iClip1Offset == INVALID_OFFSET || weapon <= 0) return -1;
+	edict_t *we = PEntityOfEntIndex(weapon);
+	CBaseEntity *wep = (we && !we->IsFree() && we->GetUnknown()) ? we->GetUnknown()->GetBaseEntity() : NULL;
+	if (!wep) return -1;
+	int clip = *(int *)((char *)wep + m_iClip1Offset);
+	return (clip >= 0 && clip < 1000) ? clip : -1;
+}
+
+// A shot shows up as the active weapon's clip going down (works for humans
+// too). Enemies of the shooter within hearing range learn where it is.
+void SSBotsPlugin::HearGunfire()
+{
+	float range = ss_bot_gunfire_hearing_range.GetFloat();
+	int tick = gpGlobals->tickcount;
+	for (int i = 1; i < MAX_SS_PLAYERS && i <= gpGlobals->maxClients; i++) {
+		edict_t *e = PEntityOfEntIndex(i);
+		IPlayerInfo *pi = (e && !e->IsFree()) ? playerinfomanager->GetPlayerInfo(e) : NULL;
+		if (!pi || !pi->IsConnected() || PlayerDead(pi)) { m_iLastClipWeapon[i] = 0; continue; }
+		int wep  = GetActiveWeapon(i);
+		int clip = GetWeaponClip(wep);
+		// Same weapon as last frame and fewer rounds: fired (a switch or reload doesn't count).
+		bool fired = wep && wep == m_iLastClipWeapon[i] && clip >= 0 && clip < m_iLastClip[i];
+		m_iLastClipWeapon[i] = wep;
+		m_iLastClip[i]       = clip;
+		if (!fired || range <= 0.0f) continue;
+
+		Vector p = pi->GetAbsOrigin();
+		int team = pi->GetTeamIndex(), heard = 0;
+		for (int b = 1; b < MAX_SS_PLAYERS && b <= gpGlobals->maxClients; b++) {
+			if (!m_bIsOurBot[b] || b == i) continue;
+			edict_t *be = PEntityOfEntIndex(b);
+			IPlayerInfo *bpi = (be && !be->IsFree()) ? playerinfomanager->GetPlayerInfo(be) : NULL;
+			if (!bpi || PlayerDead(bpi)) continue;
+			int bt = bpi->GetTeamIndex();
+			if (bt == team || (bt != TEAM_SUICIDERS && bt != TEAM_SURVIVORS)) continue;
+			if (WpDist(p, bpi->GetAbsOrigin()) > range) continue;
+			m_iLastSeenTick[b][i] = tick;
+			m_vLastSeenPos[b][i]  = p;
+			heard++;
+		}
+		Tel("{\"t\":%d,\"ev\":\"gunfire\",\"id\":%d,\"pos\":[%.0f,%.0f,%.0f],\"heard\":%d}",
+			tick, i, p.x, p.y, p.z, heard);
+	}
+}
+
+// Nearest living teammate (humans included); 0 if none.
+int SSBotsPlugin::NearestTeammate(int client, int team, const Vector &myPos, float &outDist, Vector &outPos)
+{
+	int best = 0;
+	outDist = 1.0e18f;
+	for (int i = 1; i < MAX_SS_PLAYERS && i <= gpGlobals->maxClients; i++) {
+		if (i == client) continue;
+		edict_t *e = PEntityOfEntIndex(i);
+		IPlayerInfo *pi = (e && !e->IsFree()) ? playerinfomanager->GetPlayerInfo(e) : NULL;
+		if (!pi || PlayerDead(pi) || pi->GetTeamIndex() != team) continue;
+		float d = WpDist(pi->GetAbsOrigin(), myPos);
+		if (d < outDist) { outDist = d; best = i; outPos = pi->GetAbsOrigin(); }
+	}
+	return best;
+}
+
+// Best-scored vantage waypoint within ss_bot_vantage_radius, kept for 15s.
+int SSBotsPlugin::PickVantage(int client, const Vector &myPos)
+{
+	int tick = gpGlobals->tickcount;
+	int cur = m_iVantageWp[client];
+	if (cur >= m_iWaypointCount) cur = -1;
+	if (cur >= 0 && tick < m_iVantageUntil[client]) return cur;
+	float radius = ss_bot_vantage_radius.GetFloat();
+	int best = -1;
+	float bestScore = -1.0f;
+	for (int i = 0; i < m_iWaypointCount; i++) {
+		if (m_flWpVantage[i] < 0.0f || m_WpLinkCount[i] == 0) continue; // not scored yet / unreachable
+		float d = WpDist(m_Waypoints[i], myPos);
+		if (d > radius) continue;
+		float score = m_flWpVantage[i] - 0.1f * d / radius; // nearer wins near-ties
+		if (score > bestScore) { bestScore = score; best = i; }
+	}
+	m_iVantageWp[client]    = best;
+	m_iVantageUntil[client] = tick + (int)(15.0f / TickInterval());
+	if (best >= 0)
+		Tel("{\"t\":%d,\"ev\":\"vantage\",\"id\":%d,\"wp\":%d,\"score\":%.2f}",
+			tick, client, best, m_flWpVantage[best]);
+	return best;
+}
+
 void SSBotsPlugin::DriveBot(int client)
 {
 	edict_t *e = PEntityOfEntIndex(client);
@@ -656,7 +776,40 @@ void SSBotsPlugin::DriveBot(int client)
 	if (target == 0) {
 		// -------- Search: no enemy known --------
 		if (perception && team == TEAM_SURVIVORS) {
-			// Survivors hold their ground and sweep the view to spot attackers.
+			// No enemy known: stay with the group (team tactics), else take up a
+			// nearby vantage point; once there, hold and sweep the view.
+			Vector goal;
+			bool move = false;
+			if (ss_bot_team_tactics.GetInt()) {
+				float md;
+				int mate = NearestTeammate(client, team, myPos, md, goal);
+				move = mate && md > ss_bot_survivor_group_distance.GetFloat();
+			}
+			if (!move && ss_bot_survivor_vantage.GetInt() && ss_bot_waypoints_enabled.GetInt() && m_iWaypointCount > 0) {
+				int v = PickVantage(client, myPos);
+				if (v >= 0 && WpDist(m_Waypoints[v], myPos) > ss_bot_waypoint_reach_distance.GetFloat()) {
+					goal = m_Waypoints[v];
+					move = true;
+				}
+			}
+			if (move) {
+				Vector moveTo = goal;
+				NavigateToward(client, team, myPos, goal, moveTo);
+				float dx, dy;
+				if (FlatDir(myPos, moveTo, dx, dy)) {
+					VectorToAngles(Vector(dx, dy, 0.0f), cmd.viewangles);
+					float speed = ss_bot_survivor_advance_speed.GetFloat() * skillSpeed;
+					SetMoveVec(cmd, dx * speed, dy * speed);
+					m_Dbg[client].vx = dx * speed;
+					m_Dbg[client].vy = dy * speed;
+					m_flMoveDirX[client] = dx; m_flMoveDirY[client] = dy; m_iMoveDirTick[client] = tick;
+				}
+				m_flLastForwardmove[client] = cmd.forwardmove;
+				m_flLastSidemove[client]    = cmd.sidemove;
+				SendBotCmd(client, ctrl, cmd, BOTSTATE_HOLD);
+				return;
+			}
+			// Hold: sweep the view to spot attackers.
 			cmd.viewangles.x = 0.0f;
 			cmd.viewangles.y = ViewYaw(client, pi) + 3.0f;
 			if (cmd.viewangles.y > 180.0f) cmd.viewangles.y -= 360.0f;
@@ -791,9 +944,34 @@ void SSBotsPlugin::DriveBot(int client)
 			vy = mdy * speed;
 			m_bProgressIntent[client] = visible || !perception; // heading for the real target
 
+			// Team tactics: far ahead of the pack -> wait for it, aim stays on the target.
+			bool packWait = false;
+			if (ss_bot_team_tactics.GetInt() && !m_bDetonating[client] && realDist > 600.0f) {
+				float mateDist = 1.0e18f;
+				for (int m = 1; m < MAX_SS_PLAYERS && m <= gpGlobals->maxClients; m++) {
+					if (m == client || !m_bIsOurBot[m]) continue;
+					edict_t *me = PEntityOfEntIndex(m);
+					IPlayerInfo *mpi = (me && !me->IsFree()) ? playerinfomanager->GetPlayerInfo(me) : NULL;
+					if (!mpi || PlayerDead(mpi) || mpi->GetTeamIndex() != TEAM_SUICIDERS) continue;
+					float d = WpDist(mpi->GetAbsOrigin(), tgtPos);
+					if (d < mateDist) mateDist = d;
+				}
+				bool ahead = mateDist < 1.0e17f && mateDist - dist > ss_bot_pack_lead.GetFloat();
+				if (!ahead) m_iPackWaitStart[client] = 0;
+				else {
+					if (!m_iPackWaitStart[client]) m_iPackWaitStart[client] = tick;
+					packWait = tick - m_iPackWaitStart[client]
+						< (int)(ss_bot_pack_wait_seconds.GetFloat() / TickInterval());
+				}
+				if (packWait) {
+					vx = vy = 0.0f;
+					m_bProgressIntent[client] = false;
+				}
+			}
+
 			// Weave while closing in on a target that can shoot back.
 			float zig = ss_bot_suicider_zigzag.GetFloat();
-			if (zig > 0.0f && visible && !useWaypoint
+			if (zig > 0.0f && visible && !useWaypoint && !packWait
 				&& dist > ss_bot_suicider_detonate_range.GetFloat() * 1.5f) {
 				int period = ss_bot_suicider_zigzag_ticks.GetInt();
 				if (period < 10) period = 10;

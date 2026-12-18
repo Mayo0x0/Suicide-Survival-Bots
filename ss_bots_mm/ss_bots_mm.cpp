@@ -356,6 +356,11 @@ void SSBotsPlugin::ResetBotState(int i)
 	m_iWanderUntilTick[i]    = 0;
 	m_bDetonating[i]         = false;
 	m_iLastHealth[i]         = 100;
+	m_iLastClip[i]           = -1;
+	m_iLastClipWeapon[i]     = 0;
+	m_iVantageWp[i]          = -1;
+	m_iVantageUntil[i]       = 0;
+	m_iPackWaitStart[i]      = 0;
 	m_bProgressIntent[i]     = false;
 	m_flMoveDirX[i]          = 0.0f;
 	m_flMoveDirY[i]          = 0.0f;
@@ -842,6 +847,8 @@ void SSBotsPlugin::Hook_GameFrame(bool simulating)
 	}
 
 	PushTick();
+	if (ss_bot_perception.GetInt()) HearGunfire();
+	if (ss_bot_survivor_vantage.GetInt() && ss_bot_waypoints_enabled.GetInt()) Waypoints_UpdateVantage(2);
 	TelFrame();
 
 	if (!m_bAIEnabled) return;

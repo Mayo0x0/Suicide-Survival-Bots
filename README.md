@@ -25,6 +25,9 @@ Suicide Survival shipped no bot support and the mod's `server.dll` source was ne
 - ✅ Perception — bots must see (FOV + line of sight) or hear enemies, remember their last position and search
 - ✅ Per-bot personality (aim / reaction / speed spread), Suicider zigzag + route flanking, Survivor strafing + retreat
 - ✅ Proactive jumping over knee-high obstacles
+- ✅ Bots hear gunfire, react to being hit; Survivors take up vantage points with wide sight lines
+- ✅ Team tactics (built in, off by default): Suiciders wait for their pack, idle Survivors stay together
+- ✅ Unattended test runs on a headless dedicated server (`tools/run_scenario.py`)
 
 ## Architecture
 
@@ -210,6 +213,9 @@ Run **`ss_bot_help`** in the console at any time for a complete categorized comm
 | `ss_bot_skill_variance` | 0.3 | Per-bot spread of aim, reaction and speed |
 | `ss_bot_flank_variance` | 0.6 | Suiciders spread over different routes |
 | `ss_bot_suicider_zigzag` / `ss_bot_survivor_strafe_speed` | 180 / 160 | Sideways weave / dodge speed (0 = off) |
+| `ss_bot_gunfire_hearing_range` | 1500 | Bots notice a shot fired within this range (0 = off) |
+| `ss_bot_survivor_vantage` | 1 | Idle Survivors move to a nearby waypoint with wide sight lines (needs waypoints) |
+| `ss_bot_team_tactics` | 0 | 1 = Suiciders wait for their pack (`ss_bot_pack_lead`, `ss_bot_pack_wait_seconds`), idle Survivors stay together (`ss_bot_survivor_group_distance`) |
 
 Put your settings in `<mod>/cfg/ss_bots_mm.cfg`; the plugin executes it on every map start (template in this repo).
 

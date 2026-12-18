@@ -198,6 +198,11 @@ public: // waypoint system
 	int     m_iWanderUntilTick[MAX_SS_PLAYERS]; // pick a new search target after this
 	bool    m_bDetonating[MAX_SS_PLAYERS];      // Suicider committed: hold IN_ATTACK until death
 	int     m_iLastHealth[MAX_SS_PLAYERS];      // to notice being hit
+	int     m_iLastClip[MAX_SS_PLAYERS];        // active weapon clip last frame (gunfire hearing), -1 unknown
+	int     m_iLastClipWeapon[MAX_SS_PLAYERS];  // weapon that clip belongs to
+	int     m_iVantageWp[MAX_SS_PLAYERS];       // Survivor's chosen vantage waypoint, -1 none
+	int     m_iVantageUntil[MAX_SS_PLAYERS];    // re-pick after this tick
+	int     m_iPackWaitStart[MAX_SS_PLAYERS];   // team tactics: tick a Suicider started waiting, 0 = not
 	int     m_iDetonateTick[MAX_SS_PLAYERS];    // tick the detonation started
 	bool    m_bProgressIntent[MAX_SS_PLAYERS]; // running straight at the target (stuck progress check)
 	float   m_flMoveDirX[MAX_SS_PLAYERS];      // intended move direction (unit), for prop push
@@ -283,6 +288,14 @@ public: // waypoint system
 	int     m_WpLinks[MAX_WAYPOINTS][MAX_WP_LINKS];
 	int     m_WpLinkCount[MAX_WAYPOINTS];
 	bool    m_bWpGraphDirty;                 // links rebuilt lazily after any waypoint change
+	float   m_flWpVantage[MAX_WAYPOINTS];    // sight-line score 0..1, -1 = not computed yet
+	int     m_iVantageNext;                  // next waypoint to score
+	void    Waypoints_UpdateVantage(int budget);
+	void    HearGunfire();
+	int     GetActiveWeapon(int client);
+	int     GetWeaponClip(int weapon);
+	int     NearestTeammate(int client, int team, const Vector &myPos, float &outDist, Vector &outPos);
+	int     PickVantage(int client, const Vector &myPos);
 	bool    m_bAutoGenDone;                  // autogen tried (or waypoint file existed) for this map
 	char    m_szLoadedMap[64];
 };

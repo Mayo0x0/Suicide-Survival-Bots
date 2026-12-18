@@ -276,7 +276,9 @@ def analyze(events, since=None, bot_filter=None):
         if idle > 0.3:
             findings.append(f"{label}: idle {idle:.0%} of its alive time.")
 
+    event_counts = Counter(e.get("ev") for e in events if e.get("ev") not in ("bot", "plr", "graph", "session"))
     return {
+        "event_counts": event_counts,
         "session": session, "graph": graph, "graph_stats": gs, "bots": dict(bots), "marks": marks,
         "duration_s": ((max(ticks) - t0) * dt) if ticks else 0.0, "findings": findings,
         "stuck_hotspots": hotspots(all_stuck), "blocked_hotspots": hotspots(all_blocked),
@@ -307,6 +309,8 @@ def report(res):
     out.append(f"\nKills: Suiciders {team_kills[2]}, Survivors {team_kills[3]}.  "
                f"Deaths: Suiciders {team_deaths[2]}, Survivors {team_deaths[3]}.  "
                f"Detonations {len(dets)}, of which went off within 2s: {sum(1 for x in dets if x is not None and x <= 2.0)}")
+    if res.get("event_counts"):
+        out.append("Events: " + ", ".join(f"{k} {v}" for k, v in sorted(res["event_counts"].items())))
     for title, key in (("Stuck hotspots", "stuck_hotspots"), ("Blocked hotspots", "blocked_hotspots"),
                        ("No-route hotspots", "noroute_hotspots")):
         if res[key]:

@@ -25,6 +25,9 @@ Suicide Survival kam ohne Bot-Support, und der Quellcode der `server.dll` ist ni
 - ✅ Wahrnehmung — Bots müssen Gegner sehen (Sichtfeld + Sichtlinie) oder hören, merken sich die letzte Position und suchen
 - ✅ Bot-Persönlichkeit (Streuung von Zielen / Reaktion / Tempo), Suicider-Zickzack + Flankieren, Survivor-Ausweichen + Rückzug
 - ✅ Gezieltes Springen über kniehohe Hindernisse
+- ✅ Bots hören Schüsse, reagieren auf Treffer; Survivor beziehen Aussichtspunkte mit weitem Schussfeld
+- ✅ Teamtaktik (eingebaut, standardmäßig aus): Suicider warten auf ihr Rudel, untätige Survivor bleiben zusammen
+- ✅ Unbeaufsichtigte Testläufe auf einem dedizierten Server ohne Grafik (`tools/run_scenario.py`)
 
 ## Architektur
 
@@ -210,6 +213,9 @@ Nach dem Map-Load zeigt `meta list`:
 | `ss_bot_skill_variance` | 0.3 | Streuung von Zielen, Reaktion und Tempo pro Bot |
 | `ss_bot_flank_variance` | 0.6 | Suicider verteilen sich auf verschiedene Routen |
 | `ss_bot_suicider_zigzag` / `ss_bot_survivor_strafe_speed` | 180 / 160 | Seitliches Zickzack / Ausweichen (0 = aus) |
+| `ss_bot_gunfire_hearing_range` | 1500 | Bots bemerken Schüsse in diesem Umkreis (0 = aus) |
+| `ss_bot_survivor_vantage` | 1 | Untätige Survivor gehen zu einem nahen Waypoint mit weitem Schussfeld (braucht Waypoints) |
+| `ss_bot_team_tactics` | 0 | 1 = Suicider warten auf ihr Rudel (`ss_bot_pack_lead`, `ss_bot_pack_wait_seconds`), untätige Survivor bleiben zusammen (`ss_bot_survivor_group_distance`) |
 
 Eigene Einstellungen gehören in `<mod>/cfg/ss_bots_mm.cfg`; das Plugin führt die Datei bei jedem Mapstart aus (Vorlage im Repo).
 

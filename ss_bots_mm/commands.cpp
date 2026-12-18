@@ -480,6 +480,9 @@ CON_COMMAND(ss_bot_help, "Show a list of all SS Bots commands and tuning cvars")
 	Msg("  ss_bot_survivor_strafe_speed <N>      Sideways dodge speed (0 = off)\n");
 	Msg("  ss_bot_survivor_retreat 0|1           Retreat along waypoints when threatened\n");
 	Msg("  ss_bot_autojump 0|1                   Jump knee-high obstacles\n");
+	Msg("  ss_bot_gunfire_hearing_range <N>      Notice shots within N units (0 = off)\n");
+	Msg("  ss_bot_survivor_vantage 0|1           Idle Survivors take up vantage points\n");
+	Msg("  ss_bot_team_tactics 0|1               Pack attacks / Survivor groups (default off)\n");
 	Msg("  Settings file: cfg/ss_bots_mm.cfg (executed on every map start)\n");
 	Msg("\n");
 	Msg("HOW TO RECORD WAYPOINTS FOR A NEW MAP\n");

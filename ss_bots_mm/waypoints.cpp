@@ -218,6 +218,9 @@ void SSBotsPlugin::Waypoints_BuildGraph()
 		}
 	}
 	META_LOG(g_PLAPI, "[ss_bots] waypoint graph: %d nodes, %d links", m_iWaypointCount, edges);
+	// Vantage scores depend on the waypoint set: recompute from scratch.
+	for (int i = 0; i < m_iWaypointCount; i++) m_flWpVantage[i] = -1.0f;
+	m_iVantageNext = 0;
 	TelGraph();
 }
 
@@ -260,6 +263,31 @@ int SSBotsPlugin::Waypoints_NextOnPath(const Vector &myPos, const Vector &target
 	for (int k = 0; k < n; k++)
 		if (WpDist(m_Waypoints[path[k]], myPos) >= reach) return path[k];
 	return -2;
+}
+
+// Sight-line score per waypoint (fraction of a fixed sample of other
+// waypoints visible from eye height), for Survivor positioning. A few
+// waypoints per frame: the traces are the expensive part.
+void SSBotsPlugin::Waypoints_UpdateVantage(int budget)
+{
+	if (m_bWpGraphDirty || !enginetrace) return;
+	const int kSamples = 48;
+	for (; budget > 0 && m_iVantageNext < m_iWaypointCount; budget--, m_iVantageNext++) {
+		int i = m_iVantageNext;
+		Vector eye = m_Waypoints[i] + Vector(0, 0, 64);
+		int seen = 0;
+		for (int k = 0; k < kSamples; k++) {
+			int j = (int)(((unsigned int)i * 7919u + (unsigned int)k * 104729u) % (unsigned int)m_iWaypointCount);
+			if (j == i) continue;
+			Ray_t ray;
+			ray.Init(eye, m_Waypoints[j] + Vector(0, 0, 48));
+			CWaypointLinkFilter filter;
+			trace_t tr;
+			enginetrace->TraceRay(ray, MASK_SHOT, &filter, &tr);
+			if (tr.fraction >= 1.0f) seen++;
+		}
+		m_flWpVantage[i] = (float)seen / kSamples;
+	}
 }
 
 //----------------------------------------------------------------------
