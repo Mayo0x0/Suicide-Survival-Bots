@@ -10,6 +10,7 @@
 #ifndef _INCLUDE_SS_BOTS_MM_H_
 #define _INCLUDE_SS_BOTS_MM_H_
 
+#include <stdio.h>
 #include <ISmmPlugin.h>
 #include <iplayerinfo.h>
 #include <sh_vector.h>
@@ -44,6 +45,20 @@
 #define MAX_PUSH_TRACK  2048        // edict slots tracked for prop pushing
 
 class IPhysicsObject;
+
+// What DriveBot did for a bot this tick (telemetry / debugging).
+enum { BOTSTATE_IDLE, BOTSTATE_SEARCH, BOTSTATE_COMBAT, BOTSTATE_AMMO, BOTSTATE_STUCK, BOTSTATE_HOLD };
+struct BotDebug
+{
+	int    state;
+	int    buttons;     // last command's buttons (attack press detection)
+	bool   visible;     // target seen this tick
+	Vector believed;    // where the bot thinks its target is
+	float  realDist;    // distance to the target's real position
+	float  vx, vy;      // intended world-space move velocity
+	int    pushes;      // props pushed since the last snapshot
+	bool   wasAlive;
+};
 
 class SSBotsPlugin : public ISmmPlugin, public IMetamodListener
 {
@@ -205,6 +220,23 @@ public: // waypoint system
 	Vector  m_vPushPropLastPos[MAX_PUSH_TRACK];
 	int     m_iPushPropStuckTicks[MAX_PUSH_TRACK];
 	int     m_iPushPropLastSeen[MAX_PUSH_TRACK];
+
+	// Telemetry + command inbox.
+	BotDebug m_Dbg[MAX_SS_PLAYERS];
+	FILE   *m_pTel;
+	long    m_lTelBytes;
+	bool    m_bTelFull;                       // size limit hit: don't reopen this map
+	int     m_iTelNextFlushTick;
+	char    m_szTelPath[512];
+	int     m_iInboxNextTick;
+	void    Tel(const char *fmt, ...);
+	void    TelOpen();
+	void    TelClose();
+	void    TelGraph();
+	void    TelSnapshot();
+	void    TelFrame();
+	void    SendBotCmd(int client, IBotController *ctrl, CBotCmd &cmd, int state);
+	void    PollInbox();
 
 	// Quota throttle.
 	int     m_iQuotaNextCheckTick;

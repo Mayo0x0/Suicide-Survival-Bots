@@ -71,6 +71,7 @@ suicide_survival_bots/
 │   ├── AMBuildScript
 │   └── configure.py
 ├── cfg/ss_bots_mm.cfg          ← Einstellungs-Vorlage (in git)
+├── tools/                      ← Telemetrie-Analyse (Python) + Selbsttest
 ├── sourcemod_plugins/          ← SP-Plugin-Sources (in git)
 │   ├── ss_flagfix.sp
 │   ├── ss_botpush.sp
@@ -179,6 +180,8 @@ Nach dem Map-Load zeigt `meta list`:
 | `ss_bot_path [0\|1]` | Geplante A\*-Route jedes Bots zeichnen |
 | `ss_waypoint_generate [abstand]` | Waypoints automatisch erzeugen |
 | `ss_waypoint_delete [index]` | Nächsten Waypoint löschen (oder per Index) |
+| `ss_bot_telemetry 0\|1` | Analyse-Log schreiben (siehe Debugging) |
+| `ss_bot_mark <text>` | Markierung im Log an deiner Position |
 
 ### Ausgewählte cvars
 
@@ -202,6 +205,25 @@ Nach dem Map-Load zeigt `meta list`:
 | `ss_bot_suicider_zigzag` / `ss_bot_survivor_strafe_speed` | 180 / 160 | Seitliches Zickzack / Ausweichen (0 = aus) |
 
 Eigene Einstellungen gehören in `<mod>/cfg/ss_bots_mm.cfg`; das Plugin führt die Datei bei jedem Mapstart aus (Vorlage im Repo).
+
+## Debugging: Telemetrie-Log + Live-Befehle
+
+```
+ss_bot_telemetry 1             # Logging starten (eine Datei pro Map)
+ss_bot_mark Bot hängt am Tor   # beim Spielen eine Markierung an deiner Position setzen
+ss_bot_telemetry 0             # stoppen
+```
+
+Das Log landet in `<mod>/addons/ss_bots_mm/logs/<map>_<datum>_<zeit>.jsonl`, ein JSON-Objekt pro Zeile: ein Session-Kopf, der Waypoint-Graph, alle `ss_bot_telemetry_interval` Ticks ein Schnappschuss jedes Spielers (Bots: Zustand, Ziel, gesehen oder nicht, vermutete Position, aktueller Waypoint, Routenziel, gewollte Bewegung, Tasten, Stuck-Zähler, geschobene Props) und Ereignisse (`target`, `repath`, `wp_reached`, `stuck`, `forget`, `wander`, `attack`, `death`, `spawn`, `mark`, `cmd`). Es wird einmal pro Sekunde auf Platte geschrieben und lässt sich daher mitlesen, während das Spiel läuft.
+
+```
+python tools/analyze_telemetry.py "<mod>/addons/ss_bots_mm/logs"            # neuestes Log
+python tools/analyze_telemetry.py <log.jsonl> --since 60 --bot Shrub_01     # letzte Minute, ein Bot
+```
+
+gibt eine Tabelle pro Bot, Problemstellen und Befunde aus (blockierte Bots, Stuck-Schleifen, A\*-Planungen ohne Route, geteilter oder isolierter Waypoint-Graph, Ziel-Flackern, Angriffe ohne Sicht) und speichert neben dem Log ein PNG in Draufsicht: Waypoint-Graph, Bot-Spuren, Stuck-/Blockier-/Keine-Route-Stellen, Tode und deine Markierungen. Braucht Python 3 mit matplotlib. Selbsttest: `python tools/test_analyze_telemetry.py`.
+
+**Live-Befehle:** Zeilen in `<mod>/addons/ss_bots_mm/cmd.txt` werden einmal pro Sekunde als Server-Konsolenbefehle ausgeführt (danach wird die Datei gelöscht), z.B. `echo ss_bot_add suicider >> cmd.txt`. Abschalten mit `ss_bot_inbox 0`.
 
 ## Waypoints automatisch erzeugen
 
