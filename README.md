@@ -192,7 +192,7 @@ Run **`ss_bot_help`** in the console at any time for a complete categorized comm
 | `ss_bot_reaction_ticks` | 15 | Reaction delay before first shot |
 | `ss_bot_los_check` | 1 | Require LOS before firing |
 | `ss_bot_target_assign` | 0 | 0 = always nearest, 1 = round-robin distribution |
-| `ss_bot_suicider_detonate_range` | 220 | Detonation distance |
+| `ss_bot_suicider_detonate_range` | 150 | Detonation distance (about 220 is the edge of the blast and rarely kills) |
 | `ss_bot_survivor_fire_range` | 2000 | Survivor max fire range |
 | `ss_botpush_vel_per_tick` | 80 | Push velocity per tick (u/s) |
 | `ss_botpush_radius` | 75 | Push sphere radius |
@@ -222,6 +222,14 @@ python tools/analyze_telemetry.py <log.jsonl> --since 60 --bot Shrub_01     # la
 ```
 
 prints a per-bot table, problem hotspots and findings (blocked bots, stuck loops, A* plans without route, split or isolated waypoints, target oscillation, attacks without sight) and saves a top-down PNG next to the log: waypoint graph, bot tracks, stuck/blocked/no-route spots, deaths and your marks. Requires Python 3 with matplotlib. Self-check: `python tools/test_analyze_telemetry.py`.
+
+**Unattended test runs:** `tools/run_scenario.py` starts the mod's dedicated server (`srcds.exe`, no graphics) with `-condebug`, waits for the map, adds bots through the inbox, records telemetry, quits the server and prints the analysis. It exits with code 2 if the server crashed.
+
+```
+set SS_GAME_DIR=<folder with srcds.exe>
+python tools/run_scenario.py --map ss_outback --suiciders 3 --survivors 3 --duration 120 --set ss_bot_waypoints_enabled=1
+python tools/run_scenario.py --map ss_garden2 --set ss_bot_waypoints_enabled=1 --set ss_bot_waypoint_autogen=0 --cmd ss_waypoint_generate
+```
 
 **Live commands:** lines written to `<mod>/addons/ss_bots_mm/cmd.txt` are executed as server console commands once per second (then the file is removed), e.g. `echo ss_bot_add suicider >> cmd.txt`. Turn off with `ss_bot_inbox 0`.
 

@@ -23,6 +23,7 @@ BLOCKED_MOVE = 50.0   # intended speed (u/s) above which "not moving" means bloc
 BLOCKED_DISP = 2.0    # displacement (u) per snapshot below which the bot didn't move
 TELEPORT = 300.0      # displacement per snapshot above which it's a respawn, not motion
 HOTSPOT_CELL = 128.0  # grid size (u) for clustering problem positions
+PRESS_RANGE = 250.0   # in combat this close to the target, not moving = pushing into it, not blocked
 
 
 def load(path):
@@ -93,7 +94,8 @@ def new_bot():
         "distance": 0.0, "blocked": [], "stuck": [], "repaths": 0, "noroute": [], "at_goal": 0,
         "wp_reached": 0, "target_changes": 0, "attacks": 0, "attacks_unseen": 0, "deaths": [],
         "pushes": 0, "combat_samples": 0, "combat_visible": 0, "wander_unreachable": 0,
-        "forgets": 0, "tracks": [[]], "last_pos": None,
+        "forgets": 0, "tracks": [[]], "last_pos": None, "ammo_values": [], "ammo_drops": Counter(),
+        "target_seq": [], "detonations": [], "death_ticks": [], "kill_ticks": [], "kills": 0,
     }
 
 
@@ -124,19 +126,22 @@ def analyze(events, since=None, bot_filter=None):
     for e in events:
         ev = e.get("ev")
         bid = e.get("id")
-        if ev == "bot":
+        if ev in ("bot", "plr"):
             names[bid] = e.get("n", "?")
         if ev == "mark":
             marks.append(((e["t"] - t0) * dt, e.get("pos", [0, 0, 0]), e.get("text", "")))
             continue
-        if bid is None or not wanted(bid, names.get(bid)):
+        if ev == "plr" or bid is None or not wanted(bid, names.get(bid)):
             continue
         b = bots[bid]
+        if not b["team"] and e.get("team"):
+            b["team"] = e["team"]
         if ev == "bot":
             b["name"], b["team"] = e.get("n", "?"), e.get("team", 0)
             b["samples"] += 1
             pos = e["pos"]
-            if not e.get("alive"):
+            # SS keeps killed players "alive" at <= 0 health until they respawn.
+            if not e.get("alive") or e.get("hp", 1) <= 0:
                 b["last_pos"] = None
                 if b["tracks"][-1]:
                     b["tracks"].append([])
@@ -147,6 +152,8 @@ def analyze(events, since=None, bot_filter=None):
                 b["combat_samples"] += 1
                 b["combat_visible"] += 1 if e.get("vis") else 0
             b["pushes"] += e.get("push", 0)
+            if e.get("ammo", -1) >= 0:
+                b["ammo_values"].append(e["ammo"])
             mv = math.hypot(*e.get("mv", [0, 0]))
             if b["last_pos"] is not None:
                 d = dist2d(pos, b["last_pos"])
@@ -154,7 +161,8 @@ def analyze(events, since=None, bot_filter=None):
                     b["tracks"].append([])
                 else:
                     b["distance"] += d
-                    if mv > BLOCKED_MOVE and d < BLOCKED_DISP:
+                    pressing_target = e.get("st") == "combat" and 0 < e.get("rd", 0) < PRESS_RANGE
+                    if mv > BLOCKED_MOVE and d < BLOCKED_DISP and not pressing_target:
                         b["blocked"].append(pos)
             b["last_pos"] = pos
             b["tracks"][-1].append((pos[0], pos[1]))
@@ -170,16 +178,28 @@ def analyze(events, since=None, bot_filter=None):
             b["wp_reached"] += 1
         elif ev == "target":
             b["target_changes"] += 1
+            b["target_seq"].append((e["t"], e.get("from", 0), e.get("to", 0)))
+        elif ev == "detonate":
+            b["detonations"].append(e["t"])
         elif ev == "attack":
             b["attacks"] += 1
             b["attacks_unseen"] += 0 if e.get("vis") else 1
         elif ev == "death":
             b["deaths"].append(e["pos"])
+            b["death_ticks"].append(e["t"])
+        elif ev == "kill":
+            b["kills"] += e.get("n", 1)
+            b["kill_ticks"].append(e["t"])
         elif ev == "wander" and not e.get("reachable", 1):
             b["wander_unreachable"] += 1
         elif ev == "forget":
             b["forgets"] += 1
+        elif ev == "ammo_drop":
+            b["ammo_drops"][e.get("why", "?")] += 1
 
+    for bid, b in bots.items():
+        if b["name"] == "?":
+            b["name"] = names.get(bid, "?")
     gs = graph_stats(graph)
     sample_s = interval * dt
     findings = []
@@ -191,9 +211,11 @@ def analyze(events, since=None, bot_filter=None):
     if gs["isolated"]:
         findings.append(f"{len(gs['isolated'])} isolated waypoint(s) without links "
                         f"(e.g. #{', #'.join(map(str, gs['isolated'][:8]))}).")
-    if gs["components"] > 1:
-        findings.append(f"Waypoint graph is split into {gs['components']} parts; the largest holds "
-                        f"{gs['largest_share']:.0%} of the nodes. Routes between parts are impossible.")
+    parts = gs["components"] - len(gs["isolated"])  # isolated nodes are reported above
+    if parts > 1:
+        small = round(gs["nodes"] * (1 - gs["largest_share"])) - len(gs["isolated"])
+        findings.append(f"Waypoint graph is split into {parts} parts (not counting isolated nodes); "
+                        f"{small} waypoint(s) lie outside the largest part and can't be routed to.")
 
     all_stuck, all_blocked, all_noroute = [], [], []
     for bid, b in sorted(bots.items()):
@@ -216,15 +238,40 @@ def analyze(events, since=None, bot_filter=None):
         if b["repaths"] >= 5 and len(b["noroute"]) / b["repaths"] > 0.2:
             findings.append(f"{label}: {len(b['noroute'])} of {b['repaths']} A* plans found no route "
                             f"(graph gaps between bot and goal).")
-        if b["target_changes"] / minutes > 20:
-            findings.append(f"{label}: {b['target_changes'] / minutes:.0f} target switches/min (oscillation).")
+        # Flip = A->B immediately followed by B->A within 2s.
+        seq = b["target_seq"]
+        b["flips"] = sum(1 for (t1, f1, to1), (t2, f2, to2) in zip(seq, seq[1:])
+                         if f1 and to1 and f2 == to1 and to2 == f1 and (t2 - t1) * dt < 2.0)
+        if b["flips"] / minutes > 3:
+            findings.append(f"{label}: {b['flips']} target flip-flops (A->B->A within 2s).")
+        # A detonation that went off scores a kill or kills the Suicider itself right away.
+        lat = []
+        recent = b["death_ticks"] + b["kill_ticks"]
+        for t in b["detonations"]:
+            # Respawned right after its own explosion: same blast, not a new attempt.
+            if any(0 <= t - r <= 10 for r in recent):
+                continue
+            later = [d for d in b["death_ticks"] + b["kill_ticks"] if d >= t]
+            lat.append((min(later) - t) * dt if later else None)
+        b["det_latency"] = lat
+        slow = [x for x in lat if x is None or x > 2.0]
+        if lat and len(slow) / len(lat) > 0.3:
+            findings.append(f"{label}: {len(slow)} of {len(lat)} detonations were not followed by a kill or "
+                            f"its own death within 2s (detonation not going off?).")
         if b["combat_samples"] >= 20 and b["combat_visible"] / b["combat_samples"] < 0.2:
             findings.append(f"{label}: target visible in only {b['combat_visible'] / b['combat_samples']:.0%} "
                             f"of combat time (chasing memories / blocked view).")
-        if b["attacks_unseen"]:
+        if b["attacks_unseen"] and b["team"] != 2:  # a committed Suicider keeps pressing on purpose
             findings.append(f"{label}: {b['attacks_unseen']} attack(s) without seeing the target.")
         if b["wander_unreachable"]:
             findings.append(f"{label}: {b['wander_unreachable']} search goal(s) picked without a route.")
+        ammo_share = b["states"]["ammo"] / max(1, b["alive_samples"])
+        if ammo_share > 0.3:
+            vals = b["ammo_values"]
+            avg = sum(vals) / len(vals) if vals else float("nan")
+            drops = ", ".join(f"{k} {v}" for k, v in b["ammo_drops"].most_common()) or "none"
+            findings.append(f"{label}: ammo-seeking {ammo_share:.0%} of its alive time "
+                            f"(bolts avg {avg:.1f}, min {min(vals) if vals else '?'}; searches ended: {drops}).")
         idle = b["states"]["idle"] / max(1, b["alive_samples"])
         if idle > 0.3:
             findings.append(f"{label}: idle {idle:.0%} of its alive time.")
@@ -243,7 +290,7 @@ def report(res):
            f"Graph: {gs['nodes']} waypoints, {gs['links']} links, {len(gs['isolated'])} isolated, "
            f"{gs['components']} part(s)", ""]
     out.append(f"{'bot':<18}{'team':>5}{'alive s':>9}{'dist':>8}{'blocked':>9}{'stuck':>7}"
-               f"{'repath':>8}{'noroute':>9}{'wp':>6}{'tgt/min':>9}{'atk':>5}{'death':>7}{'push':>7}  states")
+               f"{'repath':>8}{'noroute':>9}{'wp':>6}{'tgt/min':>9}{'atk':>5}{'kill':>6}{'death':>7}{'push':>7}  states")
     for bid, b in sorted(res["bots"].items()):
         alive_s = b.get("alive_s", 0.0)
         tpm = b["target_changes"] / (alive_s / 60.0) if alive_s > 0 else 0.0
@@ -251,7 +298,15 @@ def report(res):
         out.append(f"{b['name'][:17]:<18}{b['team']:>5}{alive_s:>9.0f}{b['distance']:>8.0f}"
                    f"{len(b['blocked']) / max(1, b['alive_samples']):>9.0%}{len(b['stuck']):>7}"
                    f"{b['repaths']:>8}{len(b['noroute']):>9}{b['wp_reached']:>6}{tpm:>9.1f}"
-                   f"{b['attacks']:>5}{len(b['deaths']):>7}{b['pushes']:>7}  {states}")
+                   f"{b['attacks']:>5}{b['kills']:>6}{len(b['deaths']):>7}{b['pushes']:>7}  {states}")
+    team_deaths, team_kills = Counter(), Counter()
+    for b in res["bots"].values():
+        team_deaths[b["team"]] += len(b["deaths"])
+        team_kills[b["team"]] += b["kills"]
+    dets = [x for b in res["bots"].values() for x in b.get("det_latency", [])]
+    out.append(f"\nKills: Suiciders {team_kills[2]}, Survivors {team_kills[3]}.  "
+               f"Deaths: Suiciders {team_deaths[2]}, Survivors {team_deaths[3]}.  "
+               f"Detonations {len(dets)}, of which went off within 2s: {sum(1 for x in dets if x is not None and x <= 2.0)}")
     for title, key in (("Stuck hotspots", "stuck_hotspots"), ("Blocked hotspots", "blocked_hotspots"),
                        ("No-route hotspots", "noroute_hotspots")):
         if res[key]:

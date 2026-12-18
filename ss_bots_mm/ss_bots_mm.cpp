@@ -88,7 +88,7 @@ ConVar ss_bot_ai_enabled("ss_bot_ai_enabled", "1", 0,
 	"Enable AI for our bots.");
 ConVar ss_bot_suicider_speed("ss_bot_suicider_speed", "320", 0,
 	"Forward speed of a Suicider bot closing in (u/s).");
-ConVar ss_bot_suicider_detonate_range("ss_bot_suicider_detonate_range", "220", 0,
+ConVar ss_bot_suicider_detonate_range("ss_bot_suicider_detonate_range", "150", 0,
 	"Distance at which a Suicider bot triggers +attack to detonate.");
 ConVar ss_bot_suicider_sprint("ss_bot_suicider_sprint", "1", 0,
 	"Suicider bots hold +speed while closing in (0 = walk only).");
@@ -132,6 +132,10 @@ ConVar ss_bot_hearing_range("ss_bot_hearing_range", "400", 0,
 	"Enemies closer than this (u) are noticed through walls / behind the bot.");
 ConVar ss_bot_memory_seconds("ss_bot_memory_seconds", "6", 0,
 	"How long a bot remembers an enemy's last known position after losing sight.");
+ConVar ss_bot_team_share("ss_bot_team_share", "1", 0,
+	"Bots share what they saw with bots on their team (freshest sighting wins).");
+ConVar ss_bot_search_hint_radius("ss_bot_search_hint_radius", "800", 0,
+	"Suiciders with no known enemy search waypoints within this radius of the nearest Survivor (a rough hunch, not a position). 0 = random waypoints.");
 ConVar ss_bot_skill_variance("ss_bot_skill_variance", "0.3", 0,
 	"Per-bot spread of aim error / reaction time (+-30% at 0.3) and move speed (+-7.5%). Sampled when a bot is added.");
 ConVar ss_bot_flank_variance("ss_bot_flank_variance", "0.6", 0,
@@ -150,6 +154,8 @@ ConVar ss_bot_survivor_retreat("ss_bot_survivor_retreat", "1", 0,
 	"Survivors under threat retreat to the neighboring waypoint farthest from the enemy instead of backpedaling straight.");
 ConVar ss_bot_autojump("ss_bot_autojump", "1", 0,
 	"Jump over knee-high obstacles in the movement direction (not over pushable props).");
+ConVar ss_bot_retarget_margin("ss_bot_retarget_margin", "0.25", 0,
+	"Nearest-enemy mode: switch targets only if the new enemy is this much closer (0.25 = 25%). Stops flip-flopping between two enemies at similar range.");
 ConVar ss_bot_target_hold_ticks("ss_bot_target_hold_ticks", "8", 0,
 	"Minimum ticks (~0.12s at 66Hz) a target is held before allowing another switch (hysteresis to avoid jitter).");
 
@@ -163,9 +169,9 @@ ConVar ss_bot_stuck_check_ticks("ss_bot_stuck_check_ticks", "33", 0,
 	"Ticks between movement checks (33 ~= 0.5s).");
 ConVar ss_bot_stuck_min_move("ss_bot_stuck_min_move", "2.0", 0,
 	"Minimum distance (u) the bot must move between checks to not count as stuck.");
-ConVar ss_bot_stuck_fail_threshold("ss_bot_stuck_fail_threshold", "8", 0,
+ConVar ss_bot_stuck_fail_threshold("ss_bot_stuck_fail_threshold", "5", 0,
 	"Consecutive failed movement checks before entering recovery.");
-ConVar ss_bot_stuck_pushable_multiplier("ss_bot_stuck_pushable_multiplier", "3", 0,
+ConVar ss_bot_stuck_pushable_multiplier("ss_bot_stuck_pushable_multiplier", "2", 0,
 	"When forward trace hits an entity (movable prop), multiply the fail threshold by this. Lets bots push for longer before giving up.");
 ConVar ss_bot_stuck_recovery_ticks("ss_bot_stuck_recovery_ticks", "30", 0,
 	"Number of ticks spent in stuck-recovery (30 ~= 0.45s).");
@@ -203,7 +209,7 @@ ConVar ss_bot_ammo_low_threshold("ss_bot_ammo_low_threshold", "2", 0,
 	"Survivor bots seek ammo when total bolts <= this.");
 ConVar ss_bot_ammo_search_radius("ss_bot_ammo_search_radius", "5000", 0,
 	"Search radius for nearest item_ammo_* pickup (u).");
-ConVar ss_bot_ammo_pickup_range("ss_bot_ammo_pickup_range", "80", 0,
+ConVar ss_bot_ammo_pickup_range("ss_bot_ammo_pickup_range", "30", 0,
 	"Distance within which we consider a pickup 'reached' / touched.");
 ConVar ss_bot_ammo_move_speed("ss_bot_ammo_move_speed", "320", 0,
 	"Movement speed toward an ammo pickup (u/s).");
@@ -234,6 +240,13 @@ static inline float TickInterval() {
 }
 
 static const int kNeverSeen = -1000000;
+
+// SS keeps a killed player "alive" (IsDead() false) at 0 health for ~5s until
+// it respawns, so health counts too: otherwise bots steer corpses and target them.
+static inline bool PlayerDead(IPlayerInfo *pi)
+{
+	return pi->IsDead() || pi->GetHealth() <= 0;
+}
 
 // JSON string literal (with quotes) for arbitrary text: escapes quotes,
 // backslashes and control characters.
@@ -297,7 +310,7 @@ bool SSBotsPlugin::Load(PluginId id, ISmmAPI *ismm, char *error, size_t maxlen, 
 		ResetBotState(i);
 	m_iBotSerial           = 0;
 	m_bAIEnabled           = true;
-	m_iQuotaNextCheckTick  = 0;
+	m_flQuotaNextCheck     = 0.0f;
 	m_bWaypointTraceActive = false;
 	m_bWaypointsVisible    = false;
 	m_iDebugDrawNextTick   = 0;
@@ -316,6 +329,7 @@ bool SSBotsPlugin::Load(PluginId id, ISmmAPI *ismm, char *error, size_t maxlen, 
 	m_iActiveWeaponOffset = INVALID_OFFSET;
 	m_iClip1Offset        = INVALID_OFFSET;
 	m_iPrimaryAmmoTypeOffset = INVALID_OFFSET;
+	m_iEffectsOffset      = INVALID_OFFSET;
 	m_iVelXOffset         = INVALID_OFFSET;
 	m_iVelYOffset         = INVALID_OFFSET;
 	m_iVelZOffset         = INVALID_OFFSET;
@@ -366,6 +380,11 @@ void SSBotsPlugin::ResetBotState(int i)
 	m_bIsOurBot[i]           = false;
 	m_iDeadTicks[i]          = 0;
 	m_iSeekingPickupEnt[i]   = 0;
+	for (int k = 0; k < MAX_PICKUP_IGNORE; k++) {
+		m_iPickupIgnoreEnt[i][k]    = 0;
+		m_flPickupIgnoreUntil[i][k] = 0.0f;
+	}
+	m_flSeekStartTime[i]     = 0.0f;
 	m_vSeekingPickupPos[i].Init();
 	m_iFollowingWaypoint[i]  = -1;
 	m_iCurrentTarget[i]      = 0;
@@ -391,6 +410,8 @@ void SSBotsPlugin::ResetBotState(int i)
 	m_iStrafeFlipTick[i]     = 0;
 	m_iWanderWp[i]           = -1;
 	m_iWanderUntilTick[i]    = 0;
+	m_bDetonating[i]         = false;
+	m_iLastHealth[i]         = 100;
 	m_bProgressIntent[i]     = false;
 	m_flMoveDirX[i]          = 0.0f;
 	m_flMoveDirY[i]          = 0.0f;
@@ -416,7 +437,7 @@ void SSBotsPlugin::Hook_ServerActivate(edict_t *pEdictList, int edictCount, int 
 {
 	for (int i = 0; i < MAX_SS_PLAYERS; i++)
 		ResetBotState(i);
-	m_iQuotaNextCheckTick = 0;
+	m_flQuotaNextCheck = 0.0f;
 	DiscoverOffsets();
 	// Per-server settings for this plugin's cvars (cfg/ss_bots_mm.cfg, optional).
 	engine->ServerCommand("exec ss_bots_mm.cfg\n");
@@ -483,7 +504,7 @@ int SSBotsPlugin::FindNearestEnemy(int client, int enemyTeam, float &outDist)
 	edict_t *me = PEntityOfEntIndex(client);
 	if (!me || me->IsFree()) { outDist = 0.0f; return 0; }
 	IPlayerInfo *myPI = playerinfomanager->GetPlayerInfo(me);
-	if (!myPI || myPI->IsDead()) { outDist = 0.0f; return 0; }
+	if (!myPI || PlayerDead(myPI)) { outDist = 0.0f; return 0; }
 	Vector myPos = myPI->GetAbsOrigin();
 
 	int best = 0;
@@ -493,7 +514,7 @@ int SSBotsPlugin::FindNearestEnemy(int client, int enemyTeam, float &outDist)
 		edict_t *e = PEntityOfEntIndex(i);
 		if (!e || e->IsFree()) continue;
 		IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
-		if (!pi || pi->IsDead()) continue;
+		if (!pi || PlayerDead(pi)) continue;
 		if (pi->GetTeamIndex() != enemyTeam) continue;
 
 		Vector p = pi->GetAbsOrigin();
@@ -558,6 +579,11 @@ void SSBotsPlugin::DiscoverOffsets()
 		int off = FindSendPropOffset(sc->m_pTable, "m_iClip1");
 		if (off != INVALID_OFFSET) { m_iClip1Offset = off; break; }
 	}
+	m_iEffectsOffset = INVALID_OFFSET; // DT_BaseEntity: same offset on every entity
+	for (ServerClass *sc = server->GetAllServerClasses(); sc != NULL; sc = sc->m_pNext) {
+		int off = FindSendPropOffset(sc->m_pTable, "m_fEffects");
+		if (off != INVALID_OFFSET) { m_iEffectsOffset = off; break; }
+	}
 	m_iPrimaryAmmoTypeOffset = INVALID_OFFSET;
 	for (ServerClass *sc = server->GetAllServerClasses(); sc != NULL; sc = sc->m_pNext) {
 		int off = FindSendPropOffset(sc->m_pTable, "m_iPrimaryAmmoType");
@@ -593,8 +619,37 @@ void SSBotsPlugin::DiscoverOffsets()
 
 // Iterate all edicts, find the nearest entity whose classname STARTS with
 // `prefix`. Returns entindex or 0.
+// Small per-bot list of pickups to skip for a while (several items can sit
+// on one spot; remembering just one makes the bot ping-pong between them).
+bool SSBotsPlugin::IsPickupIgnored(int client, int ent)
+{
+	float now = gpGlobals->realtime;
+	for (int k = 0; k < MAX_PICKUP_IGNORE; k++)
+		if (m_iPickupIgnoreEnt[client][k] == ent && now < m_flPickupIgnoreUntil[client][k]) return true;
+	return false;
+}
+
+void SSBotsPlugin::IgnorePickup(int client, int ent, float seconds)
+{
+	int slot = 0; // reuse an expired slot, else overwrite the one expiring first
+	for (int k = 1; k < MAX_PICKUP_IGNORE; k++)
+		if (m_flPickupIgnoreUntil[client][k] < m_flPickupIgnoreUntil[client][slot]) slot = k;
+	m_iPickupIgnoreEnt[client][slot]    = ent;
+	m_flPickupIgnoreUntil[client][slot] = gpGlobals->realtime + seconds;
+}
+
+// Picked-up HL2 items stay as invisible entities (EF_NODRAW) until they respawn.
+bool SSBotsPlugin::IsEntityHidden(edict_t *e)
+{
+	if (m_iEffectsOffset == INVALID_OFFSET || !e->GetUnknown()) return false;
+	CBaseEntity *base = e->GetUnknown()->GetBaseEntity();
+	if (!base) return false;
+	const int EF_NODRAW = 0x020;
+	return (*(int *)((char *)base + m_iEffectsOffset) & EF_NODRAW) != 0;
+}
+
 int SSBotsPlugin::FindNearestEntityByClassnamePrefix(const char *prefix,
-	const Vector &pos, float maxDist, Vector &outPos)
+	const Vector &pos, float maxDist, Vector &outPos, int ignoreFor)
 {
 	int best = 0;
 	float bestDist2 = (maxDist > 0.0f) ? (maxDist * maxDist) : 1.0e18f;
@@ -606,6 +661,7 @@ int SSBotsPlugin::FindNearestEntityByClassnamePrefix(const char *prefix,
 		if (!e || e->IsFree()) continue;
 		const char *cls = e->GetClassName();
 		if (!cls || strncmp(cls, prefix, prefixLen) != 0) continue;
+		if (IsEntityHidden(e) || (ignoreFor > 0 && IsPickupIgnored(ignoreFor, i))) continue;
 
 		IServerEntity *se = e->GetIServerEntity();
 		if (!se) continue;
@@ -951,8 +1007,20 @@ int SSBotsPlugin::Waypoints_NextOnPath(const Vector &myPos, const Vector &target
 {
 	if (outLen) *outLen = 0;
 	if (m_bWpGraphDirty) Waypoints_BuildGraph();
-	int start = Waypoints_FindNearest(myPos);
-	int goal  = Waypoints_FindNearest(targetPos);
+	// Endpoints must be linked: an isolated nearest node would make every route fail.
+	auto nearestLinked = [&](const Vector &p) {
+		int best = -1;
+		float bestD2 = 1.0e18f;
+		for (int i = 0; i < m_iWaypointCount; i++) {
+			if (m_WpLinkCount[i] == 0) continue;
+			float dx = m_Waypoints[i].x - p.x, dy = m_Waypoints[i].y - p.y, dz = m_Waypoints[i].z - p.z;
+			float d2 = dx*dx + dy*dy + dz*dz;
+			if (d2 < bestD2) { bestD2 = d2; best = i; }
+		}
+		return best;
+	};
+	int start = nearestLinked(myPos);
+	int goal  = nearestLinked(targetPos);
 	if (start < 0 || goal < 0) return -1;
 
 	static float g[MAX_WAYPOINTS];
@@ -1109,7 +1177,7 @@ int SSBotsPlugin::Waypoints_Generate(float spacing)
 		if (!isPlayer && (!cls || strncmp(cls, "info_player_", 12) != 0)) continue;
 		if (isPlayer) {
 			IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
-			if (!pi || pi->IsDead()) continue;
+			if (!pi || PlayerDead(pi)) continue;
 			seeds[nSeeds++] = pi->GetAbsOrigin();
 		} else if (e->GetCollideable()) {
 			seeds[nSeeds++] = e->GetCollideable()->GetCollisionOrigin();
@@ -1249,7 +1317,7 @@ void SSBotsPlugin::ListBots()
 
 		const char *name = pi->GetName() ? pi->GetName() : "?";
 		int team = pi->GetTeamIndex();
-		bool dead = pi->IsDead();
+		bool dead = PlayerDead(pi);
 		IBotController *ctrl = botmanager->GetBotController(e);
 		int bolts = -1;
 		if (m_bIsOurBot[i] && team == TEAM_SURVIVORS)
@@ -1270,16 +1338,22 @@ void SSBotsPlugin::ListBots()
 
 void SSBotsPlugin::Hook_GameFrame(bool simulating)
 {
-	if (!simulating) return;
 	if (!botmanager || !playerinfomanager) return;
 
-	// Quota check runs even when AI is off (we still auto-add dummy bots).
-	if (gpGlobals->tickcount >= m_iQuotaNextCheckTick) {
-		CheckQuota();
+	// An empty dedicated server doesn't simulate, so these run first and on
+	// wall-clock time: otherwise quota and inbox could never add the first bot.
+	float now = gpGlobals->realtime;
+	if (now >= m_flQuotaNextCheck) {
+		CheckQuota(); // runs even when AI is off (we still auto-add dummy bots)
 		float sec = ss_bot_quota_check_seconds.GetFloat();
-		if (sec < 0.5f) sec = 0.5f;
-		m_iQuotaNextCheckTick = gpGlobals->tickcount + (int)(sec / TickInterval());
+		m_flQuotaNextCheck = now + (sec < 0.5f ? 0.5f : sec);
 	}
+	if (now >= m_flInboxNextTime) {
+		PollInbox();
+		m_flInboxNextTime = now + 1.0f;
+	}
+
+	if (!simulating) return;
 
 	// Waypoint tracing / visualization — run independently of AI.
 	UpdateWaypointTrace();
@@ -1302,10 +1376,6 @@ void SSBotsPlugin::Hook_GameFrame(bool simulating)
 
 	PushTick();
 	TelFrame();
-	if (gpGlobals->tickcount >= m_iInboxNextTick) {
-		PollInbox();
-		m_iInboxNextTick = gpGlobals->tickcount + (int)(1.0f / TickInterval());
-	}
 
 	if (!m_bAIEnabled) return;
 
@@ -1315,7 +1385,7 @@ void SSBotsPlugin::Hook_GameFrame(bool simulating)
 		if (!e || e->IsFree()) continue;
 		IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
 		if (!pi) continue;
-		if (pi->IsDead()) {
+		if (PlayerDead(pi)) {
 			NudgeRespawn(i);
 			continue;
 		}
@@ -1327,6 +1397,7 @@ void SSBotsPlugin::Hook_GameFrame(bool simulating)
 void SSBotsPlugin::NudgeRespawn(int client)
 {
 	m_iDeadTicks[client]++;
+	m_bDetonating[client] = false;
 
 	edict_t *e = PEntityOfEntIndex(client);
 	if (!e || e->IsFree()) return;
@@ -1353,6 +1424,7 @@ void SSBotsPlugin::NudgeRespawn(int client)
 		ucmd.Reset();
 		if (phase >= 15)
 			ucmd.buttons = IN_ATTACK | IN_JUMP;
+		m_Dbg[client].buttons = ucmd.buttons;
 		ctrl->RunPlayerMove(&ucmd);
 	}
 }
@@ -1374,7 +1446,7 @@ int SSBotsPlugin::FindAssignedEnemy(int client, int enemyTeam, float &outDist)
 	edict_t *me = PEntityOfEntIndex(client);
 	if (!me) { outDist = 0.0f; return 0; }
 	IPlayerInfo *myPI = playerinfomanager->GetPlayerInfo(me);
-	if (!myPI || myPI->IsDead()) { outDist = 0.0f; return 0; }
+	if (!myPI || PlayerDead(myPI)) { outDist = 0.0f; return 0; }
 	int myTeam = myPI->GetTeamIndex();
 	Vector myPos = myPI->GetAbsOrigin();
 
@@ -1382,7 +1454,7 @@ int SSBotsPlugin::FindAssignedEnemy(int client, int enemyTeam, float &outDist)
 		edict_t *e = PEntityOfEntIndex(i);
 		if (!e || e->IsFree()) continue;
 		IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
-		if (!pi || pi->IsDead()) continue;
+		if (!pi || PlayerDead(pi)) continue;
 		int t = pi->GetTeamIndex();
 		if (t == enemyTeam) { enemies[n_enemies++] = i; continue; }
 		if (t == myTeam && m_bIsOurBot[i]) { mates[n_mates++] = i; }
@@ -1448,6 +1520,20 @@ bool SSBotsPlugin::HandleStuck(int client, CBotCmd &cmd)
 	IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
 	if (!pi) return false;
 	IBotController *ctrl = botmanager ? botmanager->GetBotController(e) : NULL;
+
+	// Up against the current target isn't stuck: a Suicider presses into its
+	// victim, and recovery would release the detonation.
+	int tgt = m_iCurrentTarget[client];
+	edict_t *te = (tgt > 0 && tgt < MAX_SS_PLAYERS) ? PEntityOfEntIndex(tgt) : NULL;
+	IPlayerInfo *tpi = (te && !te->IsFree()) ? playerinfomanager->GetPlayerInfo(te) : NULL;
+	if (tpi && !PlayerDead(tpi)
+		&& WpDist(tpi->GetAbsOrigin(), pi->GetAbsOrigin()) < ss_bot_suicider_detonate_range.GetFloat() * 1.5f) {
+		m_iStuckRecoveryTicks[client] = 0;
+		m_iStuckFailCount[client]     = 0;
+		m_vLastPos[client]            = pi->GetAbsOrigin();
+		m_iStuckCheckTickBase[client] = gpGlobals->tickcount;
+		return false;
+	}
 
 	// -------- Continuing existing recovery --------
 	if (m_iStuckRecoveryTicks[client] > 0) {
@@ -1570,9 +1656,12 @@ bool SSBotsPlugin::HandleStuck(int client, CBotCmd &cmd)
 	// Fail = intent to move + (position stagnant OR progress stalled).
 	bool fail = movingIntent && (positionFail || progressFail);
 
+	// Not even a unit of motion despite wanting to move: wedged in a player
+	// or the world, not slowly shoving a prop. Recover after two checks.
+	bool frozen = moved < 0.5f;
 	if (fail) {
 		m_iStuckFailCount[client]++;
-		if (m_iStuckFailCount[client] >= threshold) {
+		if (m_iStuckFailCount[client] >= threshold || (frozen && m_iStuckFailCount[client] >= 2)) {
 			m_iStuckRecoveryTicks[client]   = ss_bot_stuck_recovery_ticks.GetInt();
 			{
 				const char *blk = "?";
@@ -1680,7 +1769,7 @@ void SSBotsPlugin::SampleBotTrails()
 		edict_t *e = PEntityOfEntIndex(i);
 		if (!e || e->IsFree()) continue;
 		IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
-		if (!pi || pi->IsDead()) continue;
+		if (!pi || PlayerDead(pi)) continue;
 		Vector pos = pi->GetAbsOrigin();
 		if (m_iTrailCount[i] > 0) {
 			int lastIdx = (m_iTrailIdx[i] + MAX_TRAIL - 1) % MAX_TRAIL;
@@ -1739,7 +1828,7 @@ void SSBotsPlugin::UpdateWaypointTrace()
 			edict_t *e = PEntityOfEntIndex(i);
 			if (!e || e->IsFree()) continue;
 			IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
-			if (!pi || pi->IsFakeClient() || pi->IsDead()) continue;
+			if (!pi || pi->IsFakeClient() || PlayerDead(pi)) continue;
 			curPos = pi->GetAbsOrigin();
 			gotHuman = true;
 			break;
@@ -1815,36 +1904,33 @@ void SSBotsPlugin::CheckQuota()
 void SSBotsPlugin::ApplyDifficultyPreset(const char *level)
 {
 	if (!level || !*level) return;
-	if (!stricmp(level, "easy")) {
-		ss_bot_aim_error_deg.SetValue(4.0f);
-		ss_bot_aim_converge_ticks.SetValue(45);
-		ss_bot_reaction_ticks.SetValue(30);
-		ss_bot_survivor_fire_range.SetValue(1200);
-		ss_bot_suicider_detonate_range.SetValue(190);
-		ss_bot_suicider_speed.SetValue(260);
-		ss_bot_suicider_sprint_range.SetValue(500);
-		Msg("[SS Bots] difficulty = EASY\n");
-	} else if (!stricmp(level, "medium")) {
-		ss_bot_aim_error_deg.SetValue(2.0f);
-		ss_bot_aim_converge_ticks.SetValue(30);
-		ss_bot_reaction_ticks.SetValue(15);
-		ss_bot_survivor_fire_range.SetValue(2000);
-		ss_bot_suicider_detonate_range.SetValue(220);
-		ss_bot_suicider_speed.SetValue(320);
-		ss_bot_suicider_sprint_range.SetValue(900);
-		Msg("[SS Bots] difficulty = MEDIUM\n");
-	} else if (!stricmp(level, "hard")) {
-		ss_bot_aim_error_deg.SetValue(0.5f);
-		ss_bot_aim_converge_ticks.SetValue(15);
-		ss_bot_reaction_ticks.SetValue(5);
-		ss_bot_survivor_fire_range.SetValue(2500);
-		ss_bot_suicider_detonate_range.SetValue(250);
-		ss_bot_suicider_speed.SetValue(340);
-		ss_bot_suicider_sprint_range.SetValue(1400);
-		Msg("[SS Bots] difficulty = HARD\n");
-	} else {
+	int col = !stricmp(level, "easy") ? 0 : !stricmp(level, "medium") ? 1 : !stricmp(level, "hard") ? 2 : -1;
+	if (col < 0) {
 		Msg("[SS Bots] Unknown difficulty '%s'. Use easy|medium|hard.\n", level);
+		return;
 	}
+	// Detonation ranges from telemetry runs: ~220u sits at the edge of the
+	// blast and rarely kills; ~150u gave the best Suicider kill/death ratio.
+	struct Row { ConVar *cv; float v[3]; };
+	const Row rows[] = {
+		{ &ss_bot_aim_error_deg,           { 4.0f,   2.0f,   0.5f  } },
+		{ &ss_bot_aim_converge_ticks,      { 45,     30,     15    } },
+		{ &ss_bot_reaction_ticks,          { 30,     15,     5     } },
+		{ &ss_bot_survivor_fire_range,     { 1200,   2000,   2500  } },
+		{ &ss_bot_suicider_detonate_range, { 130,    150,    160   } },
+		{ &ss_bot_suicider_speed,          { 260,    320,    340   } },
+		{ &ss_bot_suicider_sprint_range,   { 500,    900,    1400  } },
+		{ &ss_bot_fov_deg,                 { 90,     120,    150   } },
+		{ &ss_bot_memory_seconds,          { 3,      6,      10    } },
+		{ &ss_bot_hearing_range,           { 250,    400,    600   } },
+		{ &ss_bot_skill_variance,          { 0.4f,   0.3f,   0.15f } },
+		{ &ss_bot_survivor_strafe_speed,   { 0,      160,    200   } },
+		{ &ss_bot_suicider_zigzag,         { 0,      180,    220   } },
+	};
+	for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+		rows[i].cv->SetValue(rows[i].v[col]);
+	static const char *names[] = { "EASY", "MEDIUM", "HARD" };
+	Msg("[SS Bots] difficulty = %s (skill variance applies to bots added from now on)\n", names[col]);
 }
 
 // Compute pitch/yaw from `fromPos` toward `toPos`.
@@ -1943,7 +2029,7 @@ void SSBotsPlugin::UpdatePerception(int client, int enemyTeam)
 		edict_t *e = PEntityOfEntIndex(i);
 		if (!e || e->IsFree()) continue;
 		IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
-		if (!pi || pi->IsDead() || pi->GetTeamIndex() != enemyTeam) continue;
+		if (!pi || PlayerDead(pi) || pi->GetTeamIndex() != enemyTeam) continue;
 		Vector p = pi->GetAbsOrigin();
 		float d = WpDist(p, myPos);
 		bool sensed = d <= hear;
@@ -1961,14 +2047,27 @@ void SSBotsPlugin::UpdatePerception(int client, int enemyTeam)
 // memory has expired.
 bool SSBotsPlugin::GetBelievedPos(int client, int enemy, Vector &outPos)
 {
-	int age = gpGlobals->tickcount - m_iLastSeenTick[client][enemy];
+	// Own memory, or a teammate's if it is fresher (team callouts).
+	int src = client;
+	if (ss_bot_team_share.GetInt()) {
+		edict_t *me = PEntityOfEntIndex(client);
+		IPlayerInfo *mpi = (me && !me->IsFree()) ? playerinfomanager->GetPlayerInfo(me) : NULL;
+		int myTeam = mpi ? mpi->GetTeamIndex() : 0;
+		for (int m = 1; m < MAX_SS_PLAYERS && m <= gpGlobals->maxClients; m++) {
+			if (m == client || !m_bIsOurBot[m] || m_iLastSeenTick[m][enemy] <= m_iLastSeenTick[src][enemy]) continue;
+			edict_t *me2 = PEntityOfEntIndex(m);
+			IPlayerInfo *pi2 = (me2 && !me2->IsFree()) ? playerinfomanager->GetPlayerInfo(me2) : NULL;
+			if (pi2 && pi2->GetTeamIndex() == myTeam) src = m;
+		}
+	}
+	int age = gpGlobals->tickcount - m_iLastSeenTick[src][enemy];
 	if (age > (int)(ss_bot_memory_seconds.GetFloat() / TickInterval())) return false;
 	if (age <= 8) {
 		edict_t *e = PEntityOfEntIndex(enemy);
 		IPlayerInfo *pi = (e && !e->IsFree()) ? playerinfomanager->GetPlayerInfo(e) : NULL;
 		if (pi) { outPos = pi->GetAbsOrigin(); return true; }
 	}
-	outPos = m_vLastSeenPos[client][enemy];
+	outPos = m_vLastSeenPos[src][enemy];
 	return true;
 }
 
@@ -1977,7 +2076,7 @@ int SSBotsPlugin::FindNearestKnownEnemy(int client, int enemyTeam, float &outDis
 	edict_t *me = PEntityOfEntIndex(client);
 	IPlayerInfo *mpi = (me && !me->IsFree()) ? playerinfomanager->GetPlayerInfo(me) : NULL;
 	outDist = 0.0f;
-	if (!mpi || mpi->IsDead()) return 0;
+	if (!mpi || PlayerDead(mpi)) return 0;
 	Vector myPos = mpi->GetAbsOrigin();
 	int best = 0;
 	float bestDist = 1.0e18f;
@@ -1986,7 +2085,7 @@ int SSBotsPlugin::FindNearestKnownEnemy(int client, int enemyTeam, float &outDis
 		edict_t *e = PEntityOfEntIndex(i);
 		if (!e || e->IsFree()) continue;
 		IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
-		if (!pi || pi->IsDead() || pi->GetTeamIndex() != enemyTeam) continue;
+		if (!pi || PlayerDead(pi) || pi->GetTeamIndex() != enemyTeam) continue;
 		Vector p;
 		if (!GetBelievedPos(client, i, p)) continue;
 		float d = WpDist(p, myPos);
@@ -2069,7 +2168,7 @@ void SSBotsPlugin::DebugDrawBotPaths()
 		if (!m_bIsOurBot[i] || !m_bPathGoalValid[i]) continue;
 		edict_t *e = PEntityOfEntIndex(i);
 		IPlayerInfo *pi = (e && !e->IsFree()) ? playerinfomanager->GetPlayerInfo(e) : NULL;
-		if (!pi || pi->IsDead()) continue;
+		if (!pi || PlayerDead(pi)) continue;
 		Vector pos = pi->GetAbsOrigin();
 		float variance = (pi->GetTeamIndex() == TEAM_SUICIDERS) ? ss_bot_flank_variance.GetFloat() : 0.0f;
 		int len = 0;
@@ -2127,12 +2226,36 @@ void SSBotsPlugin::DriveBot(int client)
 	Vector myPos = pi->GetAbsOrigin();
 	float skillSpeed = m_flSkillSpeed[client];
 
+	// Took damage: the bot now knows where the shooter roughly is (the nearest
+	// enemy it has line of sight to, else the nearest one) and turns to it.
+	int hp = pi->GetHealth();
+	if (perception && hp < m_iLastHealth[client] && hp > 0) {
+		int shooter = 0;
+		float best = 1.0e18f;
+		for (int pass = 0; pass < 2 && !shooter; pass++) {
+			for (int i = 1; i < MAX_SS_PLAYERS && i <= gpGlobals->maxClients; i++) {
+				edict_t *ee = PEntityOfEntIndex(i);
+				IPlayerInfo *epi = (ee && !ee->IsFree()) ? playerinfomanager->GetPlayerInfo(ee) : NULL;
+				if (!epi || PlayerDead(epi) || epi->GetTeamIndex() != enemyTeam) continue;
+				float d = WpDist(epi->GetAbsOrigin(), myPos);
+				if (d < best && (pass == 1 || HasLineOfSight(client, i))) { best = d; shooter = i; }
+			}
+		}
+		if (shooter) {
+			edict_t *se = PEntityOfEntIndex(shooter);
+			m_iLastSeenTick[client][shooter] = tick;
+			m_vLastSeenPos[client][shooter]  = playerinfomanager->GetPlayerInfo(se)->GetAbsOrigin();
+			Tel("{\"t\":%d,\"ev\":\"hurt\",\"id\":%d,\"hp\":%d,\"from\":%d}", tick, client, hp, shooter);
+		}
+	}
+	m_iLastHealth[client] = hp;
+
 	// Is `t` an alive enemy this bot may target (known, if perception is on)?
 	auto targetable = [&](int t) -> bool {
 		if (t <= 0 || t >= MAX_SS_PLAYERS) return false;
 		edict_t *te = PEntityOfEntIndex(t);
 		IPlayerInfo *tpi = (te && !te->IsFree()) ? playerinfomanager->GetPlayerInfo(te) : NULL;
-		if (!tpi || tpi->IsDead() || tpi->GetTeamIndex() != enemyTeam) return false;
+		if (!tpi || PlayerDead(tpi) || tpi->GetTeamIndex() != enemyTeam) return false;
 		Vector unused;
 		return !perception || GetBelievedPos(client, t, unused);
 	};
@@ -2146,11 +2269,23 @@ void SSBotsPlugin::DriveBot(int client)
 		target = MaybeRetargetThreat(client, enemyTeam, target, dist);
 	} else {
 		target = FindNearestTarget(client, enemyTeam, dist);
-		// Hysteresis: keep a freshly acquired target for hold_ticks before switching.
+		// Hysteresis: keep the current target during hold_ticks, and afterwards
+		// unless the new one is clearly (retarget_margin) closer.
 		int cur = m_iCurrentTarget[client];
-		int age = tick - m_iTargetAcquiredTick[client];
-		if (target != cur && age < ss_bot_target_hold_ticks.GetInt() && targetable(cur))
-			target = cur;
+		if (target != cur && targetable(cur)) {
+			Vector cp;
+			edict_t *ce = PEntityOfEntIndex(cur);
+			IPlayerInfo *cpi = ce ? playerinfomanager->GetPlayerInfo(ce) : NULL;
+			if (cpi) cp = cpi->GetAbsOrigin();
+			if (perception) GetBelievedPos(client, cur, cp);
+			float curDist = WpDist(cp, myPos);
+			int age = tick - m_iTargetAcquiredTick[client];
+			bool muchCloser = dist < curDist * (1.0f - ss_bot_retarget_margin.GetFloat());
+			if (age < ss_bot_target_hold_ticks.GetInt() || !muchCloser) {
+				target = cur;
+				dist   = curDist;
+			}
+		}
 	}
 
 	if (target != m_iCurrentTarget[client])
@@ -2161,13 +2296,22 @@ void SSBotsPlugin::DriveBot(int client)
 		int bolts = GetBotBoltCount(client);
 		int threshold = ss_bot_ammo_low_threshold.GetInt();
 
-		// Pick up current seek-pickup if in reach, or drop seek if ammo is full.
-		if (m_iSeekingPickupEnt[client] != 0) {
-			float d = WpDist(m_vSeekingPickupPos[client], myPos);
-			edict_t *pe = PEntityOfEntIndex(m_iSeekingPickupEnt[client]);
-			bool stillThere = (pe && !pe->IsFree());
-			if (!stillThere || d < ss_bot_ammo_pickup_range.GetFloat()
-				|| bolts > threshold * 3) {
+		float now = gpGlobals->realtime;
+		// Drop the current pickup when it's gone, taken (hidden until respawn),
+		// reached, unreachable for too long, or ammo is back up. A reached or
+		// abandoned pickup is ignored for a while so the bot doesn't loop on it.
+		int seek = m_iSeekingPickupEnt[client];
+		if (seek != 0) {
+			edict_t *pe = PEntityOfEntIndex(seek);
+			bool gone    = !pe || pe->IsFree() || IsEntityHidden(pe);
+			bool reached = WpDist(m_vSeekingPickupPos[client], myPos) < ss_bot_ammo_pickup_range.GetFloat();
+			bool tooLong = now - m_flSeekStartTime[client] > 20.0f;
+			if (gone || reached || tooLong || bolts > threshold * 3) {
+				if (reached || tooLong) {
+					IgnorePickup(client, seek, 30.0f);
+				}
+				Tel("{\"t\":%d,\"ev\":\"ammo_drop\",\"id\":%d,\"ent\":%d,\"why\":\"%s\",\"bolts\":%d}",
+					tick, client, seek, gone ? "gone" : reached ? "reached" : tooLong ? "timeout" : "full", bolts);
 				m_iSeekingPickupEnt[client] = 0;
 			}
 		}
@@ -2176,22 +2320,57 @@ void SSBotsPlugin::DriveBot(int client)
 		if (m_iSeekingPickupEnt[client] == 0 && bolts <= threshold) {
 			Vector pickPos;
 			int ent = FindNearestEntityByClassnamePrefix("item_ammo_",
-				myPos, ss_bot_ammo_search_radius.GetFloat(), pickPos);
+				myPos, ss_bot_ammo_search_radius.GetFloat(), pickPos, client);
 			if (ent > 0) {
 				m_iSeekingPickupEnt[client] = ent;
 				m_vSeekingPickupPos[client] = pickPos;
+				m_flSeekStartTime[client]   = now;
+				m_iRepathTick[client]       = 0;
+				Tel("{\"t\":%d,\"ev\":\"ammo_seek\",\"id\":%d,\"ent\":%d,\"bolts\":%d,\"pos\":[%.0f,%.0f,%.0f]}",
+					tick, client, ent, bolts, pickPos.x, pickPos.y, pickPos.z);
 			}
 		}
 
-		// If we are actively seeking, drive toward pickup instead of combat.
+		// Actively seeking: walk the waypoint route to the pickup instead of fighting.
 		if (m_iSeekingPickupEnt[client] != 0) {
 			Vector dest = m_vSeekingPickupPos[client];
-			Vector delta = dest - myPos;
-			delta.z += 8.0f; // slight up-aim for floor items
-			VectorToAngles(delta, cmd.viewangles);
-			cmd.forwardmove = ss_bot_ammo_move_speed.GetFloat() * skillSpeed;
+			Vector moveTo = dest;
+			NavigateToward(client, team, myPos, dest, moveTo);
+			float dx = 0.0f, dy = 0.0f;
+			float speed = ss_bot_ammo_move_speed.GetFloat() * skillSpeed;
+			if (FlatDir(myPos, moveTo, dx, dy))
+				VectorToAngles(Vector(dx, dy, 0.0f), cmd.viewangles);
+
+			// Still bolts left and an enemy in sight: shoot while running for ammo.
+			edict_t *te = target ? PEntityOfEntIndex(target) : NULL;
+			IPlayerInfo *tpi = te ? playerinfomanager->GetPlayerInfo(te) : NULL;
+			if (tpi && bolts > 0) {
+				Vector tp = tpi->GetAbsOrigin();
+				float rd = WpDist(tp, myPos);
+				bool seen = HasLineOfSight(client, target)
+					&& (!perception || InViewCone(client, pi, myPos, tp));
+				if (seen) {
+					Vector eyes = myPos; eyes.z += 64.0f;
+					Vector tgtEye = tp;  tgtEye.z += 48.0f;
+					VectorToAngles(tgtEye - eyes, cmd.viewangles);
+					ApplyAimNoise(client, cmd.viewangles);
+					if (perception) {
+						m_iLastSeenTick[client][target] = tick;
+						m_vLastSeenPos[client][target]  = tp;
+					}
+					if (rd <= ss_bot_survivor_fire_range.GetFloat() && ReactionReady(client))
+						cmd.buttons |= IN_ATTACK;
+					m_Dbg[client].visible  = true;
+					m_Dbg[client].believed = tp;
+					m_Dbg[client].realDist = rd;
+				}
+			}
+
+			SetMoveVec(cmd, dx * speed, dy * speed); // after aiming: movement is relative to the view
+			m_Dbg[client].vx = dx * speed;
+			m_Dbg[client].vy = dy * speed;
+			if (dx || dy) { m_flMoveDirX[client] = dx; m_flMoveDirY[client] = dy; m_iMoveDirTick[client] = tick; }
 			cmd.buttons |= IN_SPEED; // hurry
-			m_bPathGoalValid[client]    = false;
 			m_flLastForwardmove[client] = cmd.forwardmove;
 			m_flLastSidemove[client]    = cmd.sidemove;
 			SendBotCmd(client, ctrl, cmd, BOTSTATE_AMMO);
@@ -2223,8 +2402,25 @@ void SSBotsPlugin::DriveBot(int client)
 					|| WpDist(m_Waypoints[w], myPos) < ss_bot_waypoint_reach_distance.GetFloat()) {
 					// Prefer a goal the graph can actually reach from here.
 					bool reachable = false;
+					// Suiciders get a hunch: search near the nearest Survivor, not anywhere.
+					Vector hint;
+					float hintR = ss_bot_search_hint_radius.GetFloat();
+					bool haveHint = false;
+					if (team == TEAM_SUICIDERS && hintR > 0.0f) {
+						float d;
+						int t = FindNearestEnemy(client, enemyTeam, d);
+						edict_t *te = t ? PEntityOfEntIndex(t) : NULL;
+						IPlayerInfo *tpi = te ? playerinfomanager->GetPlayerInfo(te) : NULL;
+						if (tpi) { hint = tpi->GetAbsOrigin(); haveHint = true; }
+					}
 					for (int tries = 0; tries < 5 && !reachable; tries++) {
-						w = rand() % m_iWaypointCount;
+						w = -1;
+						if (haveHint) { // random waypoint inside the hint circle (reservoir sample)
+							int seen = 0;
+							for (int i = 0; i < m_iWaypointCount; i++)
+								if (WpDist(m_Waypoints[i], hint) < hintR && rand() % ++seen == 0) w = i;
+						}
+						if (w < 0) w = rand() % m_iWaypointCount;
 						reachable = Waypoints_NextOnPath(myPos, m_Waypoints[w]) != -1;
 					}
 					Tel("{\"t\":%d,\"ev\":\"wander\",\"id\":%d,\"wp\":%d,\"reachable\":%d}",
@@ -2280,7 +2476,10 @@ void SSBotsPlugin::DriveBot(int client)
 				GetBelievedPos(client, target, tgtPos);
 				// At a stale last-known position and nobody's there: forget, search on.
 				if (WpDist(tgtPos, myPos) < 100.0f && tick - m_iLastSeenTick[client][target] > 8) {
-					m_iLastSeenTick[client][target] = kNeverSeen;
+					// Stale for the whole team: drop every memory of that spot.
+					for (int m = 1; m < MAX_SS_PLAYERS; m++)
+						if (m == client || WpDist(m_vLastSeenPos[m][target], tgtPos) < 200.0f)
+							m_iLastSeenTick[m][target] = kNeverSeen;
 					Tel("{\"t\":%d,\"ev\":\"forget\",\"id\":%d,\"tgt\":%d,\"pos\":[%.0f,%.0f,%.0f]}",
 						tick, client, target, tgtPos.x, tgtPos.y, tgtPos.z);
 				}
@@ -2335,8 +2534,20 @@ void SSBotsPlugin::DriveBot(int client)
 				&& dist <= ss_bot_suicider_sprint_range.GetFloat())
 				cmd.buttons |= IN_SPEED;
 
-			if (realDist <= ss_bot_suicider_detonate_range.GetFloat()
-				&& ReactionReady(client) && canFire)
+			// Once committed, keep the trigger held: releasing it (target switch,
+			// a blocked view for a tick) aborts the detonation.
+			float detRange = ss_bot_suicider_detonate_range.GetFloat();
+			if (realDist > detRange * 2.0f) m_bDetonating[client] = false;
+			if (!m_bDetonating[client] && realDist <= detRange && ReactionReady(client) && canFire) {
+				m_bDetonating[client]    = true;
+				m_iDetonateTick[client]  = tick;
+				Tel("{\"t\":%d,\"ev\":\"detonate\",\"id\":%d,\"tgt\":%d,\"rd\":%.0f}", tick, client, target, realDist);
+			}
+			// The weapon fires on a fresh press and sometimes ignores one (seen in
+			// telemetry: held 3s without going off, a new press fired at once).
+			// So pulse it: released for 2 of every 32 ticks, starting released
+			// in case the respawn nudge still holds the trigger.
+			if (m_bDetonating[client] && ((tick - m_iDetonateTick[client]) & 31) >= 2)
 				cmd.buttons |= IN_ATTACK;
 		} else {
 			if (useWaypoint) {
@@ -2481,7 +2692,7 @@ static bool GetCallerPosition(Vector &out)
 		&& g_iCommandClient <= gpGlobals->maxClients) {
 		edict_t *e = PEntityOfEntIndex(g_iCommandClient);
 		IPlayerInfo *pi = (e && !e->IsFree()) ? playerinfomanager->GetPlayerInfo(e) : NULL;
-		if (pi && !pi->IsDead() && !pi->IsFakeClient()) {
+		if (pi && !PlayerDead(pi) && !pi->IsFakeClient()) {
 			out = pi->GetAbsOrigin();
 			return true;
 		}
@@ -2490,7 +2701,7 @@ static bool GetCallerPosition(Vector &out)
 		edict_t *e = PEntityOfEntIndex(i);
 		if (!e || e->IsFree()) continue;
 		IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
-		if (!pi || pi->IsDead() || pi->IsFakeClient()) continue;
+		if (!pi || PlayerDead(pi) || pi->IsFakeClient()) continue;
 		out = pi->GetAbsOrigin();
 		return true;
 	}
@@ -2715,7 +2926,7 @@ CON_COMMAND(ss_bot_scan_forward, "Verbose: scan multiple traces forward from you
 		edict_t *te = PEntityOfEntIndex(i);
 		if (!te || te->IsFree()) continue;
 		IPlayerInfo *tpi = playerinfomanager->GetPlayerInfo(te);
-		if (!tpi || tpi->IsFakeClient() || tpi->IsDead()) continue;
+		if (!tpi || tpi->IsFakeClient() || PlayerDead(tpi)) continue;
 		me = te; mePI = tpi; meIdx = i; break;
 	}
 	if (!me || !mePI) { Msg("[SS Bots] No live human to trace from.\n"); return; }
@@ -2810,7 +3021,7 @@ CON_COMMAND(ss_bot_dump_state, "Dump each bot's velocity/maxspeed/position. Usef
 		const char *name = pi->GetName() ? pi->GetName() : "?";
 		bool ourBot = g_SSBotsPlugin.m_bIsOurBot[i];
 		bool fake   = pi->IsFakeClient();
-		bool dead   = pi->IsDead();
+		bool dead   = PlayerDead(pi);
 		int  team   = pi->GetTeamIndex();
 		int  tgt    = g_SSBotsPlugin.m_iCurrentTarget[i];
 		Msg("  [%d] %s ourBot=%d fake=%d dead=%d team=%d tgt=%d pos=(%.0f,%.0f,%.0f) vel=(%.0f,%.0f,%.0f) |v|=%.1f maxspeed=%.1f\n",
@@ -2875,6 +3086,8 @@ CON_COMMAND(ss_bot_help, "Show a list of all SS Bots commands and tuning cvars")
 	Msg("PERCEPTION & TACTICS\n");
 	Msg("  ss_bot_perception 0|1                 1 = bots must see/hear enemies (default)\n");
 	Msg("  ss_bot_fov_deg / _vision_range / _hearing_range / _memory_seconds\n");
+	Msg("  ss_bot_team_share 0|1                 Share sightings within the team\n");
+	Msg("  ss_bot_search_hint_radius <N>         Suiciders search near the nearest Survivor\n");
 	Msg("  ss_bot_skill_variance <N>             Per-bot spread of aim/reaction/speed\n");
 	Msg("  ss_bot_flank_variance <N>             Suiciders spread over different routes\n");
 	Msg("  ss_bot_suicider_zigzag <N>            Sideways weave speed (0 = off)\n");
@@ -3033,7 +3246,7 @@ void SSBotsPlugin::PushTick()
 		edict_t *be = PEntityOfEntIndex(c);
 		if (!be || be->IsFree()) continue;
 		IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(be);
-		if (!pi || !pi->IsFakeClient() || pi->IsDead()) continue;
+		if (!pi || !pi->IsFakeClient() || PlayerDead(pi)) continue;
 
 		Vector botPos = pi->GetAbsOrigin();
 		botPos.z += heightOff;
@@ -3201,6 +3414,7 @@ void SSBotsPlugin::TelOpen()
 	snprintf(rel, sizeof(rel), "logs/%s_%s.jsonl", m_szLoadedMap, stamp);
 	MakeAddonPath(m_szTelPath, sizeof(m_szTelPath), rel);
 
+	for (int i = 0; i < MAX_SS_PLAYERS; i++) m_iTelDeaths[i] = m_iTelFrags[i] = -1;
 	m_pTel = fopen(m_szTelPath, "w");
 	if (!m_pTel) {
 		Msg("[SS Bots] telemetry: cannot open %s\n", m_szTelPath);
@@ -3267,7 +3481,7 @@ void SSBotsPlugin::TelSnapshot()
 		JsonStr(pi->GetName(), nameJ, sizeof(nameJ));
 		if (!m_bIsOurBot[i]) {
 			Tel("{\"t\":%d,\"ev\":\"plr\",\"id\":%d,\"n\":%s,\"team\":%d,\"alive\":%d,\"bot\":%d,\"pos\":[%.0f,%.0f,%.0f]}",
-				tick, i, nameJ, pi->GetTeamIndex(), pi->IsDead() ? 0 : 1, pi->IsFakeClient() ? 1 : 0,
+				tick, i, nameJ, pi->GetTeamIndex(), PlayerDead(pi) ? 0 : 1, pi->IsFakeClient() ? 1 : 0,
 				p.x, p.y, p.z);
 			continue;
 		}
@@ -3278,11 +3492,14 @@ void SSBotsPlugin::TelSnapshot()
 		snprintf(wp, sizeof(wp), "%d", m_iFollowingWaypoint[i]);
 		Tel("{\"t\":%d,\"ev\":\"bot\",\"id\":%d,\"n\":%s,\"team\":%d,\"alive\":%d,\"pos\":[%.0f,%.0f,%.0f],"
 			"\"yaw\":%.0f,\"st\":\"%s\",\"tgt\":%d,\"vis\":%d,\"bel\":[%.0f,%.0f,%.0f],\"rd\":%.0f,"
-			"\"wp\":%s,\"goal\":%s,\"mv\":[%.0f,%.0f],\"btn\":%d,\"fail\":%d,\"rec\":%d,\"push\":%d}",
-			tick, i, nameJ, pi->GetTeamIndex(), pi->IsDead() ? 0 : 1, p.x, p.y, p.z,
+			"\"wp\":%s,\"goal\":%s,\"mv\":[%.0f,%.0f],\"btn\":%d,\"fail\":%d,\"rec\":%d,\"push\":%d,"
+			"\"ammo\":%d,\"seek\":%d,\"hp\":%d,\"obs\":%d}",
+			tick, i, nameJ, pi->GetTeamIndex(), PlayerDead(pi) ? 0 : 1, p.x, p.y, p.z,
 			ViewYaw(i, pi), kBotStateNames[d.state], m_iCurrentTarget[i], d.visible ? 1 : 0,
 			d.believed.x, d.believed.y, d.believed.z, d.realDist,
-			wp, goal, d.vx, d.vy, d.buttons, m_iStuckFailCount[i], m_iStuckRecoveryTicks[i], d.pushes);
+			wp, goal, d.vx, d.vy, d.buttons, m_iStuckFailCount[i], m_iStuckRecoveryTicks[i], d.pushes,
+			pi->GetTeamIndex() == TEAM_SURVIVORS ? GetBotBoltCount(i) : -1, m_iSeekingPickupEnt[i],
+			pi->GetHealth(), pi->IsObserver() ? 1 : 0);
 		m_Dbg[i].pushes = 0;
 	}
 }
@@ -3298,18 +3515,27 @@ void SSBotsPlugin::TelFrame()
 	else if (!want && m_pTel) TelClose();
 	if (!m_pTel) return;
 
+	// Deaths and kills come from the engine's score counters: SS respawns a
+	// killed Survivor within the same frame, so "alive -> dead" is never seen.
+	// The death position is where the player was on the previous frame.
 	for (int i = 1; i < MAX_SS_PLAYERS && i <= gpGlobals->maxClients; i++) {
-		if (!m_bIsOurBot[i]) continue;
 		edict_t *e = PEntityOfEntIndex(i);
 		IPlayerInfo *pi = (e && !e->IsFree()) ? playerinfomanager->GetPlayerInfo(e) : NULL;
-		if (!pi) continue;
-		bool alive = !pi->IsDead();
-		if (alive != m_Dbg[i].wasAlive) {
-			Vector p = pi->GetAbsOrigin();
-			Tel("{\"t\":%d,\"ev\":\"%s\",\"id\":%d,\"pos\":[%.0f,%.0f,%.0f]}",
-				tick, alive ? "spawn" : "death", i, p.x, p.y, p.z);
-			m_Dbg[i].wasAlive = alive;
+		if (!pi || !pi->IsConnected()) { m_iTelDeaths[i] = m_iTelFrags[i] = -1; continue; }
+		int deaths = pi->GetDeathCount(), frags = pi->GetFragCount();
+		Vector p = pi->GetAbsOrigin();
+		if (m_iTelDeaths[i] >= 0 && deaths > m_iTelDeaths[i]) {
+			Vector dp = m_vTelLastPos[i];
+			Tel("{\"t\":%d,\"ev\":\"death\",\"id\":%d,\"team\":%d,\"pos\":[%.0f,%.0f,%.0f]}",
+				tick, i, pi->GetTeamIndex(), dp.x, dp.y, dp.z);
 		}
+		if (m_iTelFrags[i] >= 0 && frags > m_iTelFrags[i]) {
+			Tel("{\"t\":%d,\"ev\":\"kill\",\"id\":%d,\"team\":%d,\"n\":%d}",
+				tick, i, pi->GetTeamIndex(), frags - m_iTelFrags[i]);
+		}
+		m_iTelDeaths[i]  = deaths; // also re-baselines after a reset / new player
+		m_iTelFrags[i]   = frags;
+		m_vTelLastPos[i] = p;
 	}
 
 	int interval = ss_bot_telemetry_interval.GetInt();

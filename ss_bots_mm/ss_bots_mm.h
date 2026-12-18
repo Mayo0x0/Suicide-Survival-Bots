@@ -40,6 +40,7 @@
 #define MAX_SS_PLAYERS  65          // Source engine hard max
 #define MAX_WAYPOINTS   2048
 #define MAX_WP_LINKS    8           // outgoing edges per waypoint
+#define MAX_PICKUP_IGNORE 8         // pickups a bot remembers to skip
 #define MAX_TRAIL       200         // per-bot trail ring buffer
 #define INVALID_OFFSET  (-1)
 #define MAX_PUSH_TRACK  2048        // edict slots tracked for prop pushing
@@ -57,7 +58,6 @@ struct BotDebug
 	float  realDist;    // distance to the target's real position
 	float  vx, vy;      // intended world-space move velocity
 	int    pushes;      // props pushed since the last snapshot
-	bool   wasAlive;
 };
 
 class SSBotsPlugin : public ISmmPlugin, public IMetamodListener
@@ -110,7 +110,10 @@ public: // offset discovery (SendProp walking)
 
 public: // entity iteration / queries
 	int  FindNearestEntityByClassnamePrefix(const char *prefix, const Vector &pos,
-		float maxDist, Vector &outPos);
+		float maxDist, Vector &outPos, int ignoreFor = 0); // ignoreFor: skip that bot's ignored pickups
+	bool IsPickupIgnored(int client, int ent);
+	void IgnorePickup(int client, int ent, float seconds);
+	bool IsEntityHidden(edict_t *e); // EF_NODRAW, e.g. a picked-up item waiting to respawn
 	int  GetBotBoltCount(int client); // loaded clip + reserve for XBowBolt
 	bool HasLineOfSight(int clientFrom, int clientTo);
 
@@ -161,6 +164,9 @@ public: // waypoint system
 
 	// Per-bot behavior state
 	int     m_iSeekingPickupEnt[MAX_SS_PLAYERS]; // 0 = not seeking, else entindex
+	int     m_iPickupIgnoreEnt[MAX_SS_PLAYERS][MAX_PICKUP_IGNORE];   // pickups to skip until ..._Until
+	float   m_flPickupIgnoreUntil[MAX_SS_PLAYERS][MAX_PICKUP_IGNORE];
+	float   m_flSeekStartTime[MAX_SS_PLAYERS];
 	Vector  m_vSeekingPickupPos[MAX_SS_PLAYERS];
 	int     m_iFollowingWaypoint[MAX_SS_PLAYERS]; // -1 = none, else index
 	int     m_iRepathTick[MAX_SS_PLAYERS];        // tick at which the A* route is recomputed
@@ -190,6 +196,9 @@ public: // waypoint system
 	int     m_iStrafeFlipTick[MAX_SS_PLAYERS];
 	int     m_iWanderWp[MAX_SS_PLAYERS];       // search target when no enemy is known
 	int     m_iWanderUntilTick[MAX_SS_PLAYERS]; // pick a new search target after this
+	bool    m_bDetonating[MAX_SS_PLAYERS];      // Suicider committed: hold IN_ATTACK until death
+	int     m_iLastHealth[MAX_SS_PLAYERS];      // to notice being hit
+	int     m_iDetonateTick[MAX_SS_PLAYERS];    // tick the detonation started
 	bool    m_bProgressIntent[MAX_SS_PLAYERS]; // running straight at the target (stuck progress check)
 	float   m_flMoveDirX[MAX_SS_PLAYERS];      // intended move direction (unit), for prop push
 	float   m_flMoveDirY[MAX_SS_PLAYERS];
@@ -223,12 +232,15 @@ public: // waypoint system
 
 	// Telemetry + command inbox.
 	BotDebug m_Dbg[MAX_SS_PLAYERS];
+	int     m_iTelDeaths[MAX_SS_PLAYERS];     // last seen death/frag counters, -1 = unknown
+	int     m_iTelFrags[MAX_SS_PLAYERS];
+	Vector  m_vTelLastPos[MAX_SS_PLAYERS];
 	FILE   *m_pTel;
 	long    m_lTelBytes;
 	bool    m_bTelFull;                       // size limit hit: don't reopen this map
 	int     m_iTelNextFlushTick;
 	char    m_szTelPath[512];
-	int     m_iInboxNextTick;
+	float   m_flInboxNextTime;                // gpGlobals->realtime
 	void    Tel(const char *fmt, ...);
 	void    TelOpen();
 	void    TelClose();
@@ -239,7 +251,7 @@ public: // waypoint system
 	void    PollInbox();
 
 	// Quota throttle.
-	int     m_iQuotaNextCheckTick;
+	float   m_flQuotaNextCheck;               // gpGlobals->realtime
 
 	// Waypoint trace mode (auto-drop waypoints as human walks around).
 	bool    m_bWaypointTraceActive;
@@ -259,6 +271,7 @@ public: // waypoint system
 	int     m_iActiveWeaponOffset;   // CBaseCombatCharacter::m_hActiveWeapon
 	int     m_iClip1Offset;          // CBaseCombatWeapon::m_iClip1
 	int     m_iPrimaryAmmoTypeOffset; // CBaseCombatWeapon::m_iPrimaryAmmoType
+	int     m_iEffectsOffset;         // CBaseEntity::m_fEffects
 	int     m_iVelXOffset;           // CHL2MP_Player::m_vecVelocity[0] (abs)
 	int     m_iVelYOffset;           // CHL2MP_Player::m_vecVelocity[1] (abs)
 	int     m_iVelZOffset;           // CHL2MP_Player::m_vecVelocity[2] (abs)

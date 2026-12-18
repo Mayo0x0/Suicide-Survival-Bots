@@ -192,7 +192,7 @@ Nach dem Map-Load zeigt `meta list`:
 | `ss_bot_reaction_ticks` | 15 | Reaktions-Delay bis erster Schuss |
 | `ss_bot_los_check` | 1 | LOS-Pflicht vor Schuss |
 | `ss_bot_target_assign` | 0 | 0 = immer nearest, 1 = Round-Robin-Verteilung |
-| `ss_bot_suicider_detonate_range` | 220 | Detonations-Distanz |
+| `ss_bot_suicider_detonate_range` | 150 | Detonations-Distanz (bei etwa 220 liegt der Rand der Explosion, tötet kaum) |
 | `ss_bot_survivor_fire_range` | 2000 | Survivor max. Feuer-Distanz |
 | `ss_botpush_vel_per_tick` | 80 | Push-Geschwindigkeit pro Tick (u/s) |
 | `ss_botpush_radius` | 75 | Push-Sphere-Radius |
@@ -222,6 +222,14 @@ python tools/analyze_telemetry.py <log.jsonl> --since 60 --bot Shrub_01     # le
 ```
 
 gibt eine Tabelle pro Bot, Problemstellen und Befunde aus (blockierte Bots, Stuck-Schleifen, A\*-Planungen ohne Route, geteilter oder isolierter Waypoint-Graph, Ziel-Flackern, Angriffe ohne Sicht) und speichert neben dem Log ein PNG in Draufsicht: Waypoint-Graph, Bot-Spuren, Stuck-/Blockier-/Keine-Route-Stellen, Tode und deine Markierungen. Braucht Python 3 mit matplotlib. Selbsttest: `python tools/test_analyze_telemetry.py`.
+
+**Unbeaufsichtigte Testläufe:** `tools/run_scenario.py` startet den dedizierten Server des Mods (`srcds.exe`, ohne Grafik) mit `-condebug`, wartet auf die Map, fügt Bots über den Befehlseingang hinzu, zeichnet Telemetrie auf, beendet den Server und gibt die Auswertung aus. Bei einem Serverabsturz endet es mit Exit-Code 2.
+
+```
+set SS_GAME_DIR=<Ordner mit srcds.exe>
+python tools/run_scenario.py --map ss_outback --suiciders 3 --survivors 3 --duration 120 --set ss_bot_waypoints_enabled=1
+python tools/run_scenario.py --map ss_garden2 --set ss_bot_waypoints_enabled=1 --set ss_bot_waypoint_autogen=0 --cmd ss_waypoint_generate
+```
 
 **Live-Befehle:** Zeilen in `<mod>/addons/ss_bots_mm/cmd.txt` werden einmal pro Sekunde als Server-Konsolenbefehle ausgeführt (danach wird die Datei gelöscht), z.B. `echo ss_bot_add suicider >> cmd.txt`. Abschalten mit `ss_bot_inbox 0`.
 

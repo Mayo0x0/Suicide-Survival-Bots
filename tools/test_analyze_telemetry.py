@@ -52,8 +52,9 @@ with tempfile.TemporaryDirectory() as d:
     assert len(b["stuck"]) == 1 and len(b["noroute"]) == 1 and b["attacks_unseen"] == 1
     assert abs(b["distance"] - 390) < 1e-6, b["distance"]
     text = " ".join(res["findings"])
-    for needle in ("isolated", "split into 3 parts", "blocked", "without seeing"):
+    for needle in ("isolated", "split into 2 parts", "blocked"):
         assert needle in text, (needle, res["findings"])
+    assert "without seeing" not in text  # a committed Suicider keeps pressing on purpose
     assert res["marks"] and res["marks"][0][2] == "stuck at wall"
 
     since = at.analyze(at.load(log), since=0.5)            # last 0.5s only = ~4 samples
