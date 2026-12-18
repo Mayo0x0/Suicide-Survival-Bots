@@ -149,7 +149,7 @@ After loading a map, `meta list` should show:
 
 ```
 [01] SourceMod              1.11.0  by AlliedModders LLC
-[02] Suicide Survival Bots (MM)  2.0.0   by ss_bots
+[02] Suicide Survival Bots (MM)  2.1.0   by ss_bots
 [03] SDK Tools              1.11.0  by AlliedModders LLC
 ```
 
