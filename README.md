@@ -200,7 +200,7 @@ The generator walks a grid outward from every spawn point (`info_player_*`) and 
 
 With `ss_bot_waypoints_enabled 1` and `ss_bot_waypoint_autogen 1` (default), a map **without** a waypoint file gets generated and saved automatically on its first frame. Expect a short hitch once per map.
 
-Not detected: doors, ladders, jump-only routes, damage triggers (`trigger_hurt`). Fix those spots by hand with the recorder below. If the log says it hit 2048 waypoints, raise `ss_bot_waypoint_gen_spacing`.
+Not detected: doors, ladders, jump-only routes, damage triggers (`trigger_hurt`). Fix those spots by hand: remove bad waypoints with `ss_waypoint_delete` (nearest to you, or by index from `ss_waypoint_list`) and add missing ones with the recorder below. If the log says it hit 2048 waypoints, raise `ss_bot_waypoint_gen_spacing`.
 
 ## Recording waypoints for a new map
 

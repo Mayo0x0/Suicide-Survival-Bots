@@ -117,6 +117,7 @@ public: // waypoint system
 	bool Waypoints_LoadForMap(const char *mapName);
 	bool Waypoints_SaveForMap();
 	int  Waypoints_AddAtPos(const Vector &pos);
+	bool Waypoints_Delete(int idx);
 	int  Waypoints_FindNearest(const Vector &pos, float maxDist = 0.0f);
 	int  Waypoints_FindBestTowardTarget(const Vector &myPos, const Vector &targetPos);
 	Vector Waypoints_Get(int idx);

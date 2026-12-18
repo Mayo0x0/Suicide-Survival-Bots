@@ -200,7 +200,7 @@ Der Generator tastet sich von jedem Spawnpunkt (`info_player_*`) und jedem leben
 
 Mit `ss_bot_waypoints_enabled 1` und `ss_bot_waypoint_autogen 1` (Standard) wird für eine Map **ohne** Waypoint-Datei im ersten Frame automatisch erzeugt und gespeichert. Einmal pro Map gibt es dabei einen kurzen Ruckler.
 
-Nicht erkannt werden: Türen, Leitern, Wege, die nur per Sprung gehen, Schadenszonen (`trigger_hurt`). Diese Stellen mit dem Recorder unten von Hand korrigieren. Meldet das Log das Limit von 2048 Waypoints, `ss_bot_waypoint_gen_spacing` erhöhen.
+Nicht erkannt werden: Türen, Leitern, Wege, die nur per Sprung gehen, Schadenszonen (`trigger_hurt`). Diese Stellen von Hand korrigieren: falsche Waypoints mit `ss_waypoint_delete` entfernen (der dir nächste, oder per Index aus `ss_waypoint_list`), fehlende mit dem Recorder unten ergänzen. Meldet das Log das Limit von 2048 Waypoints, `ss_bot_waypoint_gen_spacing` erhöhen.
 
 ## Waypoints für eine neue Map aufnehmen
 

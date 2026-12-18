@@ -677,6 +677,17 @@ int SSBotsPlugin::Waypoints_AddAtPos(const Vector &pos)
 	return idx;
 }
 
+// Swap-remove: order in the file carries no meaning, so the last waypoint
+// takes the freed slot. Indices shift, hence bots drop their current node.
+bool SSBotsPlugin::Waypoints_Delete(int idx)
+{
+	if (idx < 0 || idx >= m_iWaypointCount) return false;
+	m_Waypoints[idx] = m_Waypoints[--m_iWaypointCount];
+	m_bWpGraphDirty = true;
+	for (int i = 0; i < MAX_SS_PLAYERS; i++) m_iFollowingWaypoint[i] = -1;
+	return true;
+}
+
 int SSBotsPlugin::Waypoints_FindNearest(const Vector &pos, float maxDist)
 {
 	int best = -1;
@@ -2003,6 +2014,31 @@ CON_COMMAND(ss_waypoint_add, "Add a waypoint at the first real player's current 
 	}
 }
 
+CON_COMMAND(ss_waypoint_delete, "Delete a waypoint: ss_waypoint_delete [index]. Without index: the one nearest to you (max 200u).")
+{
+#if SOURCE_ENGINE <= SE_DARKMESSIAH
+	CCommand args;
+#endif
+	int idx;
+	if (args.ArgC() >= 2) {
+		idx = atoi(args.Arg(1));
+	} else {
+		Vector pos;
+		if (!GetCallerPosition(pos)) {
+			Msg("[SS Bots] No live human player to find a waypoint from.\n");
+			return;
+		}
+		idx = g_SSBotsPlugin.Waypoints_FindNearest(pos, 200.0f);
+	}
+	Vector w = g_SSBotsPlugin.Waypoints_Get(idx);
+	if (!g_SSBotsPlugin.Waypoints_Delete(idx)) {
+		Msg("[SS Bots] No waypoint to delete (index out of range or none within 200u).\n");
+		return;
+	}
+	Msg("[SS Bots] Deleted waypoint %d at (%.0f, %.0f, %.0f). %d left (not saved).\n",
+		idx, w.x, w.y, w.z, g_SSBotsPlugin.m_iWaypointCount);
+}
+
 CON_COMMAND(ss_waypoint_save, "Save waypoints for current map")
 {
 	g_SSBotsPlugin.Waypoints_SaveForMap();
@@ -2295,6 +2331,7 @@ CON_COMMAND(ss_bot_help, "Show a list of all SS Bots commands and tuning cvars")
 	Msg("  ss_waypoint_generate [spacing]        Auto-create waypoints by flood-fill from\n");
 	Msg("                                        spawn points (replaces current set)\n");
 	Msg("  ss_waypoint_add                       Manually drop ONE at your position\n");
+	Msg("  ss_waypoint_delete [index]            Delete nearest waypoint (or by index)\n");
 	Msg("  ss_waypoint_save                      Save waypoints for current map\n");
 	Msg("  ss_waypoint_reload                    Reload from disk\n");
 	Msg("  ss_waypoint_clear                     Erase all (not saved)\n");
