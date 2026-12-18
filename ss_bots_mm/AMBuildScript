@@ -1,6 +1,11 @@
 proj_name = 'ss_bots_mm'
 proj_srcs = [
   'ss_bots_mm.cpp',
+  'ai.cpp',
+  'waypoints.cpp',
+  'push.cpp',
+  'telemetry.cpp',
+  'commands.cpp',
 ]
 proj_c_flags = [
   '-Wall',

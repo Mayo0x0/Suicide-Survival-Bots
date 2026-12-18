@@ -63,8 +63,15 @@ suicide_survival_bots/
 ├── LICENSE                     (PolyForm Noncommercial 1.0.0 — unser Code)
 ├── .gitignore
 ├── ss_bots_mm/                 ← MM-Plugin-Sources (in git)
-│   ├── ss_bots_mm.cpp
-│   ├── ss_bots_mm.h
+│   ├── ss_bots_mm.cpp          ← Plugin-Kern: Laden, Hooks, Frame-Loop, Bot-Verwaltung, Cvars
+│   ├── ai.cpp                  ← Wahrnehmung, Zielwahl, Stuck-Recovery, Bewegung
+│   ├── waypoints.cpp           ← Waypoints, A*-Graph, Erzeugung, Routenanzeige
+│   ├── push.cpp                ← VPhysics-Prop-Schieben
+│   ├── telemetry.cpp           ← Telemetrie-Log + cmd.txt-Eingang
+│   ├── commands.cpp            ← Konsolenbefehle, ss_bot_help
+│   ├── ss_bots_mm.h / bot_common.h ← gemeinsame Includes, Cvars, Helfer, Trace-Filter
+│   ├── bot_math.h              ← SDK-freie Mathematik (A*, Bewegung) - mit Unit-Tests
+│   ├── tests/test_bot_math.cpp ← Unit-Tests für bot_math.h
 │   ├── engine_wrappers.h
 │   ├── ss_bots_mm.vdf
 │   ├── product.version
@@ -221,7 +228,7 @@ python tools/analyze_telemetry.py "<mod>/addons/ss_bots_mm/logs"            # ne
 python tools/analyze_telemetry.py <log.jsonl> --since 60 --bot Shrub_01     # letzte Minute, ein Bot
 ```
 
-gibt eine Tabelle pro Bot, Problemstellen und Befunde aus (blockierte Bots, Stuck-Schleifen, A\*-Planungen ohne Route, geteilter oder isolierter Waypoint-Graph, Ziel-Flackern, Angriffe ohne Sicht) und speichert neben dem Log ein PNG in Draufsicht: Waypoint-Graph, Bot-Spuren, Stuck-/Blockier-/Keine-Route-Stellen, Tode und deine Markierungen. Braucht Python 3 mit matplotlib. Selbsttest: `python tools/test_analyze_telemetry.py`.
+gibt eine Tabelle pro Bot, Problemstellen und Befunde aus (blockierte Bots, Stuck-Schleifen, A\*-Planungen ohne Route, geteilter oder isolierter Waypoint-Graph, Ziel-Flackern, Angriffe ohne Sicht) und speichert neben dem Log ein PNG in Draufsicht: Waypoint-Graph, Bot-Spuren, Stuck-/Blockier-/Keine-Route-Stellen, Tode und deine Markierungen. Braucht Python 3 mit matplotlib. Selbsttest: `python tools/test_analyze_telemetry.py`. Die Plugin-Mathematik (A\*, Bewegung) hat eigene Unit-Tests: in einer VS-x86-Native-Tools-Eingabeaufforderung `cd ss_bots_mm\tests` und `cl /nologo /EHsc /W4 /I.. test_bot_math.cpp && test_bot_math.exe`.
 
 **Unbeaufsichtigte Testläufe:** `tools/run_scenario.py` startet den dedizierten Server des Mods (`srcds.exe`, ohne Grafik) mit `-condebug`, wartet auf die Map, fügt Bots über den Befehlseingang hinzu, zeichnet Telemetrie auf, beendet den Server und gibt die Auswertung aus. Bei einem Serverabsturz endet es mit Exit-Code 2.
 

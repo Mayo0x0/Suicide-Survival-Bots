@@ -63,8 +63,15 @@ suicide_survival_bots/
 ├── LICENSE                     (PolyForm Noncommercial 1.0.0 — our code)
 ├── .gitignore
 ├── ss_bots_mm/                 ← MM plugin sources (in git)
-│   ├── ss_bots_mm.cpp
-│   ├── ss_bots_mm.h
+│   ├── ss_bots_mm.cpp          ← plugin core: load, hooks, frame loop, bot management, cvars
+│   ├── ai.cpp                  ← perception, targeting, stuck recovery, movement
+│   ├── waypoints.cpp           ← waypoints, A* graph, generation, route drawing
+│   ├── push.cpp                ← VPhysics prop pushing
+│   ├── telemetry.cpp           ← telemetry log + cmd.txt inbox
+│   ├── commands.cpp            ← console commands, ss_bot_help
+│   ├── ss_bots_mm.h / bot_common.h ← shared includes, cvars, helpers, trace filters
+│   ├── bot_math.h              ← SDK-free math (A*, movement) - unit-tested
+│   ├── tests/test_bot_math.cpp ← unit tests for bot_math.h
 │   ├── engine_wrappers.h
 │   ├── ss_bots_mm.vdf
 │   ├── product.version
@@ -221,7 +228,7 @@ python tools/analyze_telemetry.py "<mod>/addons/ss_bots_mm/logs"            # ne
 python tools/analyze_telemetry.py <log.jsonl> --since 60 --bot Shrub_01     # last minute, one bot
 ```
 
-prints a per-bot table, problem hotspots and findings (blocked bots, stuck loops, A* plans without route, split or isolated waypoints, target oscillation, attacks without sight) and saves a top-down PNG next to the log: waypoint graph, bot tracks, stuck/blocked/no-route spots, deaths and your marks. Requires Python 3 with matplotlib. Self-check: `python tools/test_analyze_telemetry.py`.
+prints a per-bot table, problem hotspots and findings (blocked bots, stuck loops, A* plans without route, split or isolated waypoints, target oscillation, attacks without sight) and saves a top-down PNG next to the log: waypoint graph, bot tracks, stuck/blocked/no-route spots, deaths and your marks. Requires Python 3 with matplotlib. Self-check: `python tools/test_analyze_telemetry.py`. Plugin math (A*, movement) has its own unit tests: in a VS x86 Native Tools prompt, `cd ss_bots_mm\tests` and `cl /nologo /EHsc /W4 /I.. test_bot_math.cpp && test_bot_math.exe`.
 
 **Unattended test runs:** `tools/run_scenario.py` starts the mod's dedicated server (`srcds.exe`, no graphics) with `-condebug`, waits for the map, adds bots through the inbox, records telemetry, quits the server and prints the analysis. It exits with code 2 if the server crashed.
 

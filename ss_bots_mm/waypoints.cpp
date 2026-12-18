@@ -1,0 +1,618 @@
+/**
+ * waypoints.cpp - waypoint storage, A* graph and routing, automatic generation, waypoint/route debug drawing.
+ */
+
+#include "bot_common.h"
+
+//======================================================================
+// Waypoint system
+//======================================================================
+
+void SSBotsPlugin::Waypoints_Clear()
+{
+	m_iWaypointCount = 0;
+	m_bWpGraphDirty  = true;
+	for (int i = 0; i < MAX_SS_PLAYERS; i++)
+		m_iFollowingWaypoint[i] = -1;
+}
+
+static void MakeWaypointPath(char *out, size_t outlen, const char *mapName)
+{
+	// Store at <mod>/addons/ss_bots_mm/waypoints/<map>.txt
+	char gameDir[256] = "";
+	engine->GetGameDir(gameDir, sizeof(gameDir));
+	if (gameDir[0]) {
+		snprintf(out, outlen, "%s/addons/ss_bots_mm/waypoints/%s.txt",
+			gameDir, mapName);
+	} else {
+		snprintf(out, outlen, "addons/ss_bots_mm/waypoints/%s.txt", mapName);
+	}
+}
+
+bool SSBotsPlugin::Waypoints_LoadForMap(const char *mapName)
+{
+	Waypoints_Clear();
+	if (!mapName || !*mapName) return false;
+
+	char path[512];
+	MakeWaypointPath(path, sizeof(path), mapName);
+
+	FILE *fp = fopen(path, "r");
+	if (!fp) {
+		META_LOG(g_PLAPI, "[ss_bots] no waypoints for %s (%s)", mapName, path);
+		return false;
+	}
+	char line[256];
+	while (fgets(line, sizeof(line), fp)) {
+		if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+		float x, y, z;
+		if (sscanf(line, "wp %f %f %f", &x, &y, &z) == 3) {
+			if (m_iWaypointCount < MAX_WAYPOINTS) {
+				m_Waypoints[m_iWaypointCount].Init(x, y, z);
+				m_iWaypointCount++;
+			}
+		}
+	}
+	fclose(fp);
+	META_LOG(g_PLAPI, "[ss_bots] loaded %d waypoints for %s", m_iWaypointCount, mapName);
+	return true;
+}
+
+bool SSBotsPlugin::Waypoints_SaveForMap()
+{
+	if (!m_szLoadedMap[0]) return false;
+	char path[512];
+	MakeWaypointPath(path, sizeof(path), m_szLoadedMap);
+
+	// Make sure directory exists.
+	char gameDir[256] = "";
+	engine->GetGameDir(gameDir, sizeof(gameDir));
+	if (gameDir[0]) {
+		char dir[512];
+		snprintf(dir, sizeof(dir), "%s/addons", gameDir);            MKDIR(dir);
+		snprintf(dir, sizeof(dir), "%s/addons/ss_bots_mm", gameDir); MKDIR(dir);
+		snprintf(dir, sizeof(dir), "%s/addons/ss_bots_mm/waypoints", gameDir); MKDIR(dir);
+	}
+
+	FILE *fp = fopen(path, "w");
+	if (!fp) {
+		Msg("[ss_bots] Waypoints_SaveForMap: cannot open %s\n", path);
+		return false;
+	}
+	fprintf(fp, "# Waypoints for %s (auto-generated)\n", m_szLoadedMap);
+	fprintf(fp, "# Format: wp <x> <y> <z>\n");
+	for (int i = 0; i < m_iWaypointCount; i++) {
+		fprintf(fp, "wp %.1f %.1f %.1f\n",
+			m_Waypoints[i].x, m_Waypoints[i].y, m_Waypoints[i].z);
+	}
+	fclose(fp);
+	Msg("[ss_bots] Saved %d waypoints to %s\n", m_iWaypointCount, path);
+	return true;
+}
+
+int SSBotsPlugin::Waypoints_AddAtPos(const Vector &pos)
+{
+	if (m_iWaypointCount >= MAX_WAYPOINTS) return -1;
+	m_Waypoints[m_iWaypointCount] = pos;
+	int idx = m_iWaypointCount;
+	m_iWaypointCount++;
+	m_bWpGraphDirty = true;
+	return idx;
+}
+
+// Swap-remove: order in the file carries no meaning, so the last waypoint
+// takes the freed slot. Indices shift, hence bots drop their current node.
+bool SSBotsPlugin::Waypoints_Delete(int idx)
+{
+	if (idx < 0 || idx >= m_iWaypointCount) return false;
+	m_Waypoints[idx] = m_Waypoints[--m_iWaypointCount];
+	m_bWpGraphDirty = true;
+	for (int i = 0; i < MAX_SS_PLAYERS; i++) m_iFollowingWaypoint[i] = -1;
+	return true;
+}
+
+int SSBotsPlugin::Waypoints_FindNearest(const Vector &pos, float maxDist)
+{
+	int best = -1;
+	float bestDist2 = (maxDist > 0.0f) ? (maxDist * maxDist) : 1.0e18f;
+	for (int i = 0; i < m_iWaypointCount; i++) {
+		float dx = m_Waypoints[i].x - pos.x;
+		float dy = m_Waypoints[i].y - pos.y;
+		float dz = m_Waypoints[i].z - pos.z;
+		float d2 = dx*dx + dy*dy + dz*dz;
+		if (d2 < bestDist2) { bestDist2 = d2; best = i; }
+	}
+	return best;
+}
+
+// Heuristic: pick the waypoint that minimizes (dist_from_me + bias * dist_from_target).
+// Favors waypoints between me and the target.
+int SSBotsPlugin::Waypoints_FindBestTowardTarget(const Vector &myPos, const Vector &targetPos)
+{
+	int best = -1;
+	float bestScore = 1.0e18f;
+	float bias = ss_bot_waypoint_bias.GetFloat();
+	for (int i = 0; i < m_iWaypointCount; i++) {
+		const Vector &w = m_Waypoints[i];
+		float dxm = w.x - myPos.x, dym = w.y - myPos.y, dzm = w.z - myPos.z;
+		float dxt = w.x - targetPos.x, dyt = w.y - targetPos.y, dzt = w.z - targetPos.z;
+		float dm = sqrtf(dxm*dxm + dym*dym + dzm*dzm);
+		float dt = sqrtf(dxt*dxt + dyt*dyt + dzt*dzt);
+		float score = dm + bias * dt;
+		if (score < bestScore) { bestScore = score; best = i; }
+	}
+	return best;
+}
+
+Vector SSBotsPlugin::Waypoints_Get(int idx)
+{
+	if (idx >= 0 && idx < m_iWaypointCount) return m_Waypoints[idx];
+	Vector v; v.Init(); return v;
+}
+
+// A directed link a->b exists if a player hull (raised by step height so
+// curbs don't block) fits along the segment, and b isn't a climb the bot
+// can't make.
+static const float kWpMaxRise = 72.0f; // shortcut: fixed climb limit (jump onto crate ~56u); make a cvar if maps need taller steps
+
+static bool WaypointLinkClear(const Vector &a, const Vector &b)
+{
+	if (b.z - a.z > kWpMaxRise) return false;
+	Ray_t ray;
+	ray.Init(a, b, Vector(-16.0f, -16.0f, 18.0f), Vector(16.0f, 16.0f, 72.0f));
+	CWaypointLinkFilter filter;
+	trace_t tr;
+	enginetrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+	return !tr.startsolid && tr.fraction >= 1.0f;
+}
+
+static bool HasLink(const int *links, int count, int target)
+{
+	for (int k = 0; k < count; k++) if (links[k] == target) return true;
+	return false;
+}
+
+struct WpCand { int idx; float d2; };
+static int CompareCand(const void *a, const void *b)
+{
+	float da = ((const WpCand *)a)->d2, db = ((const WpCand *)b)->d2;
+	return (da < db) ? -1 : (da > db) ? 1 : 0;
+}
+
+void SSBotsPlugin::Waypoints_BuildGraph()
+{
+	m_bWpGraphDirty = false;
+	for (int i = 0; i < m_iWaypointCount; i++) m_WpLinkCount[i] = 0;
+	if (!enginetrace) return;
+
+	float maxD = ss_bot_waypoint_link_distance.GetFloat();
+	float maxD2 = maxD * maxD;
+	static WpCand cand[MAX_WAYPOINTS];
+	int edges = 0;
+
+	for (int i = 0; i < m_iWaypointCount; i++) {
+		int n = 0;
+		for (int j = 0; j < m_iWaypointCount; j++) {
+			if (j == i) continue;
+			float dx = m_Waypoints[j].x - m_Waypoints[i].x;
+			float dy = m_Waypoints[j].y - m_Waypoints[i].y;
+			float dz = m_Waypoints[j].z - m_Waypoints[i].z;
+			float d2 = dx*dx + dy*dy + dz*dz;
+			if (d2 <= maxD2) { cand[n].idx = j; cand[n].d2 = d2; n++; }
+		}
+		qsort(cand, n, sizeof(WpCand), CompareCand);
+
+		// Nearest clear neighbors first, so the closest links win the slots.
+		for (int c = 0; c < n && m_WpLinkCount[i] < MAX_WP_LINKS; c++) {
+			int j = cand[c].idx;
+			if (HasLink(m_WpLinks[i], m_WpLinkCount[i], j)) continue;
+			if (!WaypointLinkClear(m_Waypoints[i], m_Waypoints[j])) continue;
+			m_WpLinks[i][m_WpLinkCount[i]++] = j;
+			edges++;
+			// Add the reverse edge now (if climbable) so j doesn't retrace this pair.
+			if (m_WpLinkCount[j] < MAX_WP_LINKS && !HasLink(m_WpLinks[j], m_WpLinkCount[j], i)
+				&& m_Waypoints[i].z - m_Waypoints[j].z <= kWpMaxRise) {
+				m_WpLinks[j][m_WpLinkCount[j]++] = i;
+				edges++;
+			}
+		}
+	}
+	META_LOG(g_PLAPI, "[ss_bots] waypoint graph: %d nodes, %d links", m_iWaypointCount, edges);
+	TelGraph();
+}
+
+// A* from the waypoint nearest the bot to the waypoint nearest the target.
+// Returns the first node on the route that is not already within reach,
+// -2 when the bot is already at the goal node (walk straight at the target),
+// -1 when the graph has no route.
+int SSBotsPlugin::Waypoints_NextOnPath(const Vector &myPos, const Vector &targetPos, int seed,
+	float variance, int *outPath, int *outLen)
+{
+	if (outLen) *outLen = 0;
+	if (m_bWpGraphDirty) Waypoints_BuildGraph();
+	// Endpoints must be linked: an isolated nearest node would make every route fail.
+	auto nearestLinked = [&](const Vector &p) {
+		int best = -1;
+		float bestD2 = 1.0e18f;
+		for (int i = 0; i < m_iWaypointCount; i++) {
+			if (m_WpLinkCount[i] == 0) continue;
+			float dx = m_Waypoints[i].x - p.x, dy = m_Waypoints[i].y - p.y, dz = m_Waypoints[i].z - p.z;
+			float d2 = dx*dx + dy*dy + dz*dz;
+			if (d2 < bestD2) { bestD2 = d2; best = i; }
+		}
+		return best;
+	};
+	int start = nearestLinked(myPos);
+	int goal  = nearestLinked(targetPos);
+	if (start < 0 || goal < 0) return -1;
+
+	static_assert(sizeof(Vector) == 3 * sizeof(float), "m_Waypoints is read as float[3]");
+	static int path[MAX_WAYPOINTS];
+	int n = botmath::AStarRoute<MAX_WAYPOINTS, MAX_WP_LINKS>(m_iWaypointCount,
+		(const float (*)[3])m_Waypoints, m_WpLinks, m_WpLinkCount, start, goal, seed, variance, path);
+	if (n == 0) return -1;
+	if (outPath && outLen) {
+		for (int k = 0; k < n; k++) outPath[k] = path[k];
+		*outLen = n;
+	}
+	// path is start..goal: the first node not already within reach is next.
+	float reach = ss_bot_waypoint_reach_distance.GetFloat();
+	for (int k = 0; k < n; k++)
+		if (WpDist(m_Waypoints[path[k]], myPos) >= reach) return path[k];
+	return -2;
+}
+
+//----------------------------------------------------------------------
+// Automatic waypoint generation (flood-fill over walkable floor)
+//----------------------------------------------------------------------
+
+static const float kGenMaxDrop   = 200.0f; // deeper drops hurt / can't be climbed back
+static const float kGenMinNormal = 0.7f;   // floor normal.z >= 0.7 ~ slope <= 45 deg
+
+static void GenHullTrace(const Vector &from, const Vector &to, float top, trace_t &tr)
+{
+	Ray_t ray;
+	ray.Init(from, to, Vector(-16.0f, -16.0f, 0.0f), Vector(16.0f, 16.0f, top));
+	CWaypointLinkFilter filter;
+	enginetrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+}
+
+// Drops a standing hull from `from` straight down. True + `outFloor` if it
+// lands on walkable, dry floor within maxDrop where a player can stand.
+static bool GenFindFloor(const Vector &from, float maxDrop, Vector &outFloor)
+{
+	trace_t tr;
+	GenHullTrace(from, from - Vector(0, 0, maxDrop), 54.0f, tr);
+	if (tr.startsolid || tr.fraction >= 1.0f) return false;
+	if (tr.plane.normal.z < kGenMinNormal) return false;
+	Vector floor = tr.endpos;
+
+	trace_t stand;
+	GenHullTrace(floor + Vector(0, 0, 1), floor + Vector(0, 0, 1), 71.0f, stand);
+	if (stand.startsolid) return false;
+
+	if (enginetrace->GetPointContents(floor + Vector(0, 0, 8)) & (CONTENTS_WATER | CONTENTS_SLIME))
+		return false;
+	outFloor = floor;
+	return true;
+}
+
+// Can a player get from floor point p one grid step along `step`? Tries a
+// flat move at step height first, then a raised move (stairs / ledges up to
+// kWpMaxRise). Lands on the floor below the end of the move.
+static bool GenStep(const Vector &p, const Vector &step, Vector &outFloor)
+{
+	const float heights[2] = { 18.0f, kWpMaxRise };
+	for (int h = 0; h < 2; h++) {
+		Vector start = p + Vector(0, 0, heights[h]);
+		trace_t tr;
+		if (h > 0) {
+			GenHullTrace(p + Vector(0, 0, 18.0f), start, 54.0f, tr); // headroom to climb
+			if (tr.startsolid || tr.fraction < 1.0f) return false;
+		}
+		GenHullTrace(start, start + step, 54.0f, tr);
+		if (tr.startsolid || tr.fraction < 1.0f) continue;
+		return GenFindFloor(start + step, heights[h] + kGenMaxDrop, outFloor);
+	}
+	return false;
+}
+
+int SSBotsPlugin::Waypoints_Generate(float spacing)
+{
+	if (!enginetrace) return 0;
+	if (spacing < 32.0f) spacing = 32.0f;
+	int before = m_iWaypointCount;
+	float dedupXY2 = (spacing * 0.5f) * (spacing * 0.5f);
+
+	// Already covered? Same floor level (|dz| < 40) within half a grid step.
+	auto covered = [&](const Vector &v) {
+		for (int i = 0; i < m_iWaypointCount; i++) {
+			float dx = m_Waypoints[i].x - v.x, dy = m_Waypoints[i].y - v.y;
+			if (dx*dx + dy*dy < dedupXY2 && fabsf(m_Waypoints[i].z - v.z) < 40.0f) return true;
+		}
+		return false;
+	};
+
+	// Seeds: spawn points + every live player (covers maps with odd spawn
+	// classnames). Same pass collects trigger_hurt boxes to keep out of.
+	static Vector seeds[MAX_EDICTS];
+	static Vector hurtMins[256], hurtMaxs[256];
+	int nSeeds = 0, nHurt = 0;
+	int maxEnts = gpGlobals->maxEntities;
+	for (int i = 1; i < maxEnts && nSeeds < MAX_EDICTS; i++) {
+		edict_t *e = PEntityOfEntIndex(i);
+		if (!e || e->IsFree()) continue;
+		const char *cls = e->GetClassName();
+		if (cls && !strcmp(cls, "trigger_hurt") && e->GetCollideable() && nHurt < 256) {
+			e->GetCollideable()->WorldSpaceSurroundingBounds(&hurtMins[nHurt], &hurtMaxs[nHurt]);
+			nHurt++;
+			continue;
+		}
+		bool isPlayer = (i <= gpGlobals->maxClients);
+		if (!isPlayer && (!cls || strncmp(cls, "info_player_", 12) != 0)) continue;
+		if (isPlayer) {
+			IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
+			if (!pi || PlayerDead(pi)) continue;
+			seeds[nSeeds++] = pi->GetAbsOrigin();
+		} else if (e->GetCollideable()) {
+			seeds[nSeeds++] = e->GetCollideable()->GetCollisionOrigin();
+		}
+	}
+
+	// Would a player standing at feet position v overlap a damage trigger?
+	auto inHurt = [&](const Vector &v) {
+		for (int k = 0; k < nHurt; k++) {
+			if (v.x >= hurtMins[k].x - 16.0f && v.x <= hurtMaxs[k].x + 16.0f
+				&& v.y >= hurtMins[k].y - 16.0f && v.y <= hurtMaxs[k].y + 16.0f
+				&& v.z >= hurtMins[k].z - 72.0f && v.z <= hurtMaxs[k].z)
+				return true;
+		}
+		return false;
+	};
+
+	// Breadth-first: m_Waypoints doubles as the queue (indices before..count).
+	int queueHead = m_iWaypointCount;
+	for (int s = 0; s < nSeeds && m_iWaypointCount < MAX_WAYPOINTS; s++) {
+		Vector floor;
+		if (!GenFindFloor(seeds[s] + Vector(0, 0, 16.0f), 256.0f, floor)) continue;
+		if (covered(floor) || inHurt(floor)) continue;
+		m_Waypoints[m_iWaypointCount++] = floor;
+
+		while (queueHead < m_iWaypointCount && m_iWaypointCount < MAX_WAYPOINTS) {
+			Vector p = m_Waypoints[queueHead++];
+			for (int d = 0; d < 8 && m_iWaypointCount < MAX_WAYPOINTS; d++) {
+				static const int dirs[8][2] = { {1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1} };
+				Vector step(dirs[d][0] * spacing, dirs[d][1] * spacing, 0.0f);
+				Vector next;
+				if (!GenStep(p, step, next)) continue;
+				if (covered(next) || inHurt(next)) continue;
+				m_Waypoints[m_iWaypointCount++] = next;
+			}
+		}
+	}
+	m_bWpGraphDirty = true;
+	for (int i = 0; i < MAX_SS_PLAYERS; i++) m_iFollowingWaypoint[i] = -1;
+
+	int added = m_iWaypointCount - before;
+	Msg("[SS Bots] generated %d waypoint(s) from %d seed(s), spacing %.0f%s\n",
+		added, nSeeds, spacing,
+		m_iWaypointCount >= MAX_WAYPOINTS ? " -- HIT MAX_WAYPOINTS, raise ss_bot_waypoint_gen_spacing" : "");
+	return added;
+}
+
+//======================================================================
+// Debug visualization & waypoint trace mode
+//======================================================================
+
+void SSBotsPlugin::DebugDrawWaypoints()
+{
+	if (!debugoverlay) return;
+	if (!m_bWaypointsVisible && !m_bWaypointTraceActive) return;
+	// Note: tick gate is checked by the caller so waypoints + trails draw
+	// in the same redraw cycle.
+
+	float half = ss_bot_waypoint_visible_radius.GetFloat();
+	Vector mins(-half, -half, -half);
+	Vector maxs( half,  half,  half);
+	QAngle ang(0,0,0);
+	float duration = 0.3f; // overlap with next redraw every 0.2s
+	for (int i = 0; i < m_iWaypointCount; i++) {
+		debugoverlay->AddBoxOverlay(m_Waypoints[i], mins, maxs, ang,
+			0, 255, 0, 64, duration); // green translucent box
+	}
+
+	// A* links as yellow lines. Not rebuilt while recording: every new
+	// waypoint would retrigger all link traces.
+	if (m_bWpGraphDirty && !m_bWaypointTraceActive) Waypoints_BuildGraph();
+	if (m_bWpGraphDirty) return;
+	Vector up(0, 0, 16);
+	for (int i = 0; i < m_iWaypointCount; i++)
+		for (int k = 0; k < m_WpLinkCount[i]; k++)
+			debugoverlay->AddLineOverlay(m_Waypoints[i] + up, m_Waypoints[m_WpLinks[i][k]] + up,
+				255, 220, 0, true, duration);
+}
+
+void SSBotsPlugin::ClearBotTrails()
+{
+	for (int i = 0; i < MAX_SS_PLAYERS; i++) {
+		m_iTrailIdx[i]   = 0;
+		m_iTrailCount[i] = 0;
+	}
+}
+
+void SSBotsPlugin::SampleBotTrails()
+{
+	if (!m_bTrailsEnabled) return;
+	float sampleDist2 = ss_bot_trail_sample_distance.GetFloat();
+	sampleDist2 *= sampleDist2;
+	for (int i = 1; i < MAX_SS_PLAYERS && i <= gpGlobals->maxClients; i++) {
+		if (!m_bIsOurBot[i]) continue;
+		edict_t *e = PEntityOfEntIndex(i);
+		if (!e || e->IsFree()) continue;
+		IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
+		if (!pi || PlayerDead(pi)) continue;
+		Vector pos = pi->GetAbsOrigin();
+		if (m_iTrailCount[i] > 0) {
+			int lastIdx = (m_iTrailIdx[i] + MAX_TRAIL - 1) % MAX_TRAIL;
+			Vector last = m_TrailBuffer[i][lastIdx];
+			float dx = pos.x - last.x;
+			float dy = pos.y - last.y;
+			float dz = pos.z - last.z;
+			if ((dx*dx + dy*dy + dz*dz) < sampleDist2) continue;
+		}
+		m_TrailBuffer[i][m_iTrailIdx[i]] = pos;
+		m_iTrailIdx[i] = (m_iTrailIdx[i] + 1) % MAX_TRAIL;
+		if (m_iTrailCount[i] < MAX_TRAIL) m_iTrailCount[i]++;
+	}
+}
+
+void SSBotsPlugin::DebugDrawBotTrails()
+{
+	if (!m_bTrailsEnabled) return;
+	if (!debugoverlay) return;
+	// Note: tick gate is checked by the caller so waypoints + trails draw
+	// in the same redraw cycle.
+
+	float half = ss_bot_trail_box_radius.GetFloat();
+	Vector mins(-half, -half, -half);
+	Vector maxs( half,  half,  half);
+	QAngle ang(0,0,0);
+	float duration = 0.3f;
+
+	for (int i = 1; i < MAX_SS_PLAYERS && i <= gpGlobals->maxClients; i++) {
+		if (m_iTrailCount[i] == 0) continue;
+		// Per-bot unique color derived from index so multiple bots' trails
+		// are visually distinguishable.
+		int r = (i * 73)  % 200 + 55;
+		int g = (i * 137) % 200 + 55;
+		int b = (i * 211) % 200 + 55;
+		for (int t = 0; t < m_iTrailCount[i]; t++) {
+			debugoverlay->AddBoxOverlay(m_TrailBuffer[i][t], mins, maxs, ang,
+				r, g, b, 64, duration);
+		}
+	}
+	// Note: m_iDebugDrawNextTick is also used by DebugDrawWaypoints; that
+	// function will skip if we've already advanced it. We don't advance it
+	// here because we want both waypoints and trails to redraw together.
+}
+
+void SSBotsPlugin::UpdateWaypointTrace()
+{
+	if (!m_bWaypointTraceActive) return;
+
+	// Trace the player who started recording; else the first live human.
+	Vector curPos;
+	bool gotHuman = false;
+	for (int pass = 0; pass < 2 && !gotHuman; pass++) {
+		for (int i = 1; i < MAX_SS_PLAYERS && i <= gpGlobals->maxClients; i++) {
+			if (pass == 0 && i != m_iTraceClient) continue;
+			edict_t *e = PEntityOfEntIndex(i);
+			if (!e || e->IsFree()) continue;
+			IPlayerInfo *pi = playerinfomanager->GetPlayerInfo(e);
+			if (!pi || pi->IsFakeClient() || PlayerDead(pi)) continue;
+			curPos = pi->GetAbsOrigin();
+			gotHuman = true;
+			break;
+		}
+	}
+	if (!gotHuman) return;
+
+	float dx = curPos.x - m_vLastTracedPos.x;
+	float dy = curPos.y - m_vLastTracedPos.y;
+	float dz = curPos.z - m_vLastTracedPos.z;
+	float d  = sqrtf(dx*dx + dy*dy + dz*dz);
+
+	float spacing = ss_bot_waypoint_trace_distance.GetFloat();
+	if (d >= spacing) {
+		int idx = Waypoints_AddAtPos(curPos);
+		if (idx >= 0) {
+			m_vLastTracedPos = curPos;
+			Msg("[SS Bots] trace+ waypoint %d at (%.0f, %.0f, %.0f)\n",
+				idx, curPos.x, curPos.y, curPos.z);
+		}
+	}
+}
+
+//======================================================================
+// Navigation helpers
+//======================================================================
+
+// Route toward `goal` over the waypoint graph. True + `outMove` = next node
+// to walk to; false = no waypoints in use, walk straight at the goal.
+bool SSBotsPlugin::NavigateToward(int client, int team, const Vector &myPos, const Vector &goal, Vector &outMove)
+{
+	if (!ss_bot_waypoints_enabled.GetInt() || m_iWaypointCount == 0) {
+		m_bPathGoalValid[client] = false;
+		return false;
+	}
+	m_vPathGoal[client]      = goal;
+	m_bPathGoalValid[client] = true;
+
+	int curWp = m_iFollowingWaypoint[client];
+	if (curWp >= m_iWaypointCount) curWp = -1;
+	bool reached = curWp >= 0
+		&& WpDist(m_Waypoints[curWp], myPos) < ss_bot_waypoint_reach_distance.GetFloat();
+	// Re-plan when the current node is reached or on a timer (the goal moves).
+	if (reached)
+		Tel("{\"t\":%d,\"ev\":\"wp_reached\",\"id\":%d,\"wp\":%d}", gpGlobals->tickcount, client, curWp);
+	if (reached || gpGlobals->tickcount >= m_iRepathTick[client]) {
+		float variance = (team == TEAM_SUICIDERS) ? ss_bot_flank_variance.GetFloat() : 0.0f;
+		curWp = Waypoints_NextOnPath(myPos, goal, m_iRouteSeed[client], variance);
+		int astar = curWp; // A* result before fallbacks, for the log
+		if (curWp == -1) // no route in the graph: old greedy pick
+			curWp = Waypoints_FindBestTowardTarget(myPos, goal);
+		else if (curWp == -2) // already at the goal node: go straight
+			curWp = -1;
+		Tel("{\"t\":%d,\"ev\":\"repath\",\"id\":%d,\"pos\":[%.0f,%.0f,%.0f],\"goal\":[%.0f,%.0f,%.0f],\"res\":%d,\"next\":%d}",
+			gpGlobals->tickcount, client, myPos.x, myPos.y, myPos.z, goal.x, goal.y, goal.z, astar, curWp);
+		m_iFollowingWaypoint[client] = curWp;
+		m_iRepathTick[client] = gpGlobals->tickcount + ss_bot_waypoint_repath_ticks.GetInt();
+	}
+	if (curWp < 0) return false;
+	outMove = m_Waypoints[curWp];
+	return true;
+}
+
+// Nearest waypoint or one of its neighbors that is clearly farther from the
+// threat than the bot is now; -1 if none gains distance.
+int SSBotsPlugin::PickRetreatWaypoint(const Vector &myPos, const Vector &threatPos)
+{
+	if (m_iWaypointCount == 0) return -1;
+	if (m_bWpGraphDirty) Waypoints_BuildGraph();
+	int n = Waypoints_FindNearest(myPos);
+	if (n < 0) return -1;
+	int best = -1;
+	float bestD = WpDist(myPos, threatPos) + 32.0f;
+	for (int k = -1; k < m_WpLinkCount[n]; k++) {
+		int c = (k < 0) ? n : m_WpLinks[n][k];
+		float d = WpDist(m_Waypoints[c], threatPos);
+		if (d > bestD) { bestD = d; best = c; }
+	}
+	return best;
+}
+
+void SSBotsPlugin::DebugDrawBotPaths()
+{
+	if (!m_bPathsVisible || !debugoverlay || m_iWaypointCount == 0) return;
+	static int path[MAX_WAYPOINTS];
+	Vector up(0, 0, 24);
+	for (int i = 1; i < MAX_SS_PLAYERS && i <= gpGlobals->maxClients; i++) {
+		if (!m_bIsOurBot[i] || !m_bPathGoalValid[i]) continue;
+		edict_t *e = PEntityOfEntIndex(i);
+		IPlayerInfo *pi = (e && !e->IsFree()) ? playerinfomanager->GetPlayerInfo(e) : NULL;
+		if (!pi || PlayerDead(pi)) continue;
+		Vector pos = pi->GetAbsOrigin();
+		float variance = (pi->GetTeamIndex() == TEAM_SUICIDERS) ? ss_bot_flank_variance.GetFloat() : 0.0f;
+		int len = 0;
+		Waypoints_NextOnPath(pos, m_vPathGoal[i], m_iRouteSeed[i], variance, path, &len);
+		int r = (i * 73) % 200 + 55, g = (i * 137) % 200 + 55, b = (i * 211) % 200 + 55;
+		Vector prev = pos + up;
+		for (int k = 0; k < len; k++) {
+			Vector next = m_Waypoints[path[k]] + up;
+			debugoverlay->AddLineOverlay(prev, next, r, g, b, true, 0.3f);
+			prev = next;
+		}
+		debugoverlay->AddLineOverlay(prev, m_vPathGoal[i] + up, r, g, b, true, 0.3f);
+	}
+}
+

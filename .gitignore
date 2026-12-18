@@ -61,3 +61,6 @@ Build Commands.txt
 
 # Python bytecode (tools/)
 __pycache__/
+
+# Unit test build output
+/ss_bots_mm/tests/*.obj
