@@ -25,11 +25,8 @@
 #include <engine/IEngineTrace.h>
 #include <engine/IVDebugOverlay.h>
 #include <bspflags.h>
-// We don't know whether SS's vphysics.dll uses V30 or V32 layout, so we
-// include BOTH and let the operator pick at runtime via ss_bot_push_iface
-// (0 = V32, 1 = V30). A diagnostic command (ss_bot_push_diag) reads Mass
-// and IsAsleep through both interfaces; the one returning sensible values
-// is the correct layout to use.
+// SS's vphysics.dll was identified as the V32 layout (Mass read back via both
+// vtables). V30 stays selectable via ss_bot_push_iface 1 as a fallback.
 #include <vphysics_interface.h>
 #include <vphysics_interfaceV30.h>
 
@@ -144,28 +141,6 @@ ConVar ss_bot_stuck_debug("ss_bot_stuck_debug", "0", 0,
 	"Log diagnostic info when a bot enters stuck recovery.");
 ConVar ss_bot_stuck_progress_min("ss_bot_stuck_progress_min", "8.0", 0,
 	"Minimum progress (u) toward current target between checks; less = stuck.");
-ConVar ss_bot_stuck_push_nudge("ss_bot_stuck_push_nudge", "10.0", 0,
-	"During recovery against a pushable prop, teleport the bot this many units/tick forward so the engine's collision resolver shoves the prop aside.");
-
-// Push-assist code is retained for experimentation but disabled by default:
-// extensive testing showed Suicide Survival's server.dll does NOT call
-// PerformObstaclePushaway() and direct velocity writes to either the bot
-// or the prop do not transfer to vphysics. Use waypoints to route bots
-// around obstacles instead.
-ConVar ss_bot_push_assist("ss_bot_push_assist", "0", 0,
-	"(EXPERIMENTAL; OFF by default) Push-assist via velocity write. Does not actually push props in SS.");
-ConVar ss_bot_push_assist_step("ss_bot_push_assist_step", "1.5", 0,
-	"(unused while push_assist=0)");
-ConVar ss_bot_push_assist_range("ss_bot_push_assist_range", "40.0", 0,
-	"Forward trace distance (u) for detecting a pushable entity directly ahead.");
-ConVar ss_bot_push_assist_min_forwardmove("ss_bot_push_assist_min_forwardmove", "50.0", 0,
-	"Bot must have at least this much forwardmove intent before push-assist activates.");
-ConVar ss_bot_push_maxspeed_boost("ss_bot_push_maxspeed_boost", "0", 0,
-	"(unused while push_assist=0)");
-ConVar ss_bot_push_velocity_boost("ss_bot_push_velocity_boost", "0", 0,
-	"(unused while push_assist=0)");
-ConVar ss_bot_push_debug("ss_bot_push_debug", "0", 0,
-	"Log a line every tick that push-assist fires.");
 
 // ConVars: quota
 ConVar ss_bot_quota("ss_bot_quota", "0", 0,
@@ -246,29 +221,8 @@ bool SSBotsPlugin::Load(PluginId id, ISmmAPI *ismm, char *error, size_t maxlen, 
 
 	META_LOG(g_PLAPI, "[ss_bots] plugin loading");
 
-	// Init state
-	for (int i = 0; i < MAX_SS_PLAYERS; i++) {
-		m_bIsOurBot[i]              = false;
-		m_iDeadTicks[i]             = 0;
-		m_iSeekingPickupEnt[i]      = 0;
-		m_iFollowingWaypoint[i]     = -1;
-		m_vSeekingPickupPos[i].Init();
-		m_iCurrentTarget[i]         = 0;
-		m_iTargetAcquiredTick[i]    = 0;
-		m_flAimErrorPitch[i]        = 0.0f;
-		m_flAimErrorYaw[i]          = 0.0f;
-		m_vLastPos[i].Init();
-		m_iStuckCheckTickBase[i]    = 0;
-		m_iStuckFailCount[i]        = 0;
-		m_iStuckRecoveryTicks[i]    = 0;
-		m_iStuckStrafeDir[i]        = 1;
-		m_flLastDistToTarget[i]     = -1.0f;
-		m_bStuckAgainstPushable[i]  = false;
-		m_flLastForwardmove[i]      = 0.0f;
-		m_flLastSidemove[i]         = 0.0f;
-		m_flStuckPushDirX[i]        = 1.0f;
-		m_flStuckPushDirY[i]        = 0.0f;
-	}
+	for (int i = 0; i < MAX_SS_PLAYERS; i++)
+		ResetBotState(i);
 	m_iBotSerial           = 0;
 	m_bAIEnabled           = true;
 	m_iQuotaNextCheckTick  = 0;
@@ -277,10 +231,6 @@ bool SSBotsPlugin::Load(PluginId id, ISmmAPI *ismm, char *error, size_t maxlen, 
 	m_iDebugDrawNextTick   = 0;
 	m_vLastTracedPos.Init();
 	m_bTrailsEnabled       = false;
-	for (int i = 0; i < MAX_SS_PLAYERS; i++) {
-		m_iTrailIdx[i]   = 0;
-		m_iTrailCount[i] = 0;
-	}
 
 	srand((unsigned int)time(NULL));
 
@@ -329,23 +279,33 @@ bool SSBotsPlugin::Unpause(char *error, size_t maxlen) { return true; }
 void SSBotsPlugin::AllPluginsLoaded() {}
 void SSBotsPlugin::OnVSPListening(IServerPluginCallbacks *iface) { vsp_callbacks = iface; }
 
+void SSBotsPlugin::ResetBotState(int i)
+{
+	m_bIsOurBot[i]           = false;
+	m_iDeadTicks[i]          = 0;
+	m_iSeekingPickupEnt[i]   = 0;
+	m_vSeekingPickupPos[i].Init();
+	m_iFollowingWaypoint[i]  = -1;
+	m_iCurrentTarget[i]      = 0;
+	m_iTargetAcquiredTick[i] = 0;
+	m_flAimErrorPitch[i]     = 0.0f;
+	m_flAimErrorYaw[i]       = 0.0f;
+	m_vLastPos[i].Init();
+	m_iStuckCheckTickBase[i] = 0;
+	m_iStuckFailCount[i]     = 0;
+	m_iStuckRecoveryTicks[i] = 0;
+	m_iStuckStrafeDir[i]     = 1;
+	m_flLastDistToTarget[i]  = -1.0f;
+	m_flLastForwardmove[i]   = 0.0f;
+	m_flLastSidemove[i]      = 0.0f;
+	m_iTrailIdx[i]           = 0;
+	m_iTrailCount[i]         = 0;
+}
+
 void SSBotsPlugin::Hook_ServerActivate(edict_t *pEdictList, int edictCount, int clientMax)
 {
-	for (int i = 0; i < MAX_SS_PLAYERS; i++) {
-		m_bIsOurBot[i]           = false;
-		m_iDeadTicks[i]          = 0;
-		m_iSeekingPickupEnt[i]   = 0;
-		m_iFollowingWaypoint[i]  = -1;
-		m_vSeekingPickupPos[i].Init();
-		m_iCurrentTarget[i]      = 0;
-		m_iTargetAcquiredTick[i] = 0;
-		m_flAimErrorPitch[i]     = 0.0f;
-		m_flAimErrorYaw[i]       = 0.0f;
-		m_vLastPos[i].Init();
-		m_iStuckCheckTickBase[i] = 0;
-		m_iStuckFailCount[i]     = 0;
-		m_iStuckRecoveryTicks[i] = 0;
-	}
+	for (int i = 0; i < MAX_SS_PLAYERS; i++)
+		ResetBotState(i);
 	m_iQuotaNextCheckTick = 0;
 	DiscoverOffsets();
 }
@@ -364,29 +324,15 @@ bool SSBotsPlugin::Hook_LevelInit(const char *pMapName, char const *pMapEntities
 
 void SSBotsPlugin::Hook_LevelShutdown(void)
 {
-	for (int i = 0; i < MAX_SS_PLAYERS; i++) {
-		m_bIsOurBot[i]           = false;
-		m_iDeadTicks[i]          = 0;
-		m_iSeekingPickupEnt[i]   = 0;
-		m_iFollowingWaypoint[i]  = -1;
-		m_iCurrentTarget[i]      = 0;
-		m_iStuckRecoveryTicks[i] = 0;
-		m_iStuckFailCount[i]     = 0;
-	}
+	for (int i = 0; i < MAX_SS_PLAYERS; i++)
+		ResetBotState(i);
 }
 
 void SSBotsPlugin::Hook_ClientDisconnect(edict_t *pEntity)
 {
 	int idx = IndexOfEdict(pEntity);
-	if (idx >= 0 && idx < MAX_SS_PLAYERS) {
-		m_bIsOurBot[idx]           = false;
-		m_iDeadTicks[idx]          = 0;
-		m_iSeekingPickupEnt[idx]   = 0;
-		m_iFollowingWaypoint[idx]  = -1;
-		m_iCurrentTarget[idx]      = 0;
-		m_iStuckRecoveryTicks[idx] = 0;
-		m_iStuckFailCount[idx]     = 0;
-	}
+	if (idx >= 0 && idx < MAX_SS_PLAYERS)
+		ResetBotState(idx);
 }
 
 //======================================================================
@@ -786,13 +732,8 @@ void SSBotsPlugin::AddBot(int team)
 		META_LOG(g_PLAPI, "[ss_bots] bot edict index out of range (%d)", idx);
 		return;
 	}
-	m_bIsOurBot[idx]           = true;
-	m_iDeadTicks[idx]          = 0;
-	m_iSeekingPickupEnt[idx]   = 0;
-	m_iFollowingWaypoint[idx]  = -1;
-	m_iCurrentTarget[idx]      = 0;
-	m_iStuckFailCount[idx]     = 0;
-	m_iStuckRecoveryTicks[idx] = 0;
+	ResetBotState(idx);
+	m_bIsOurBot[idx] = true;
 
 	char cmd[64];
 	MM_Format(cmd, sizeof(cmd), "jointeam %d", team);
@@ -880,7 +821,8 @@ void SSBotsPlugin::Hook_GameFrame(bool simulating)
 		CheckQuota();
 		float sec = ss_bot_quota_check_seconds.GetFloat();
 		if (sec < 0.5f) sec = 0.5f;
-		m_iQuotaNextCheckTick = gpGlobals->tickcount + (int)(sec * 66.0f);
+		float tickInterval = gpGlobals->interval_per_tick > 0.0f ? gpGlobals->interval_per_tick : 1.0f / 66.0f;
+		m_iQuotaNextCheckTick = gpGlobals->tickcount + (int)(sec / tickInterval);
 	}
 
 	// Waypoint tracing / visualization — run independently of AI.
@@ -1053,48 +995,8 @@ bool SSBotsPlugin::HandleStuck(int client, CBotCmd &cmd)
 		cmd.viewangles.y += 3.0f;
 		if (cmd.viewangles.y > 180.0f) cmd.viewangles.y -= 360.0f;
 
-		// During recovery, apply same velocity-boost approach as push-assist
-		// (no SetAbsOrigin — that would clip through nearby non-pushable
-		// trees / walls). Direction: toward current target if we have one,
-		// otherwise the direction we last detected a pushable in.
-		if (m_bStuckAgainstPushable[client]) {
-			float dirX = m_flStuckPushDirX[client];
-			float dirY = m_flStuckPushDirY[client];
-			int target = m_iCurrentTarget[client];
-			if (target > 0 && target < MAX_SS_PLAYERS) {
-				edict_t *te = PEntityOfEntIndex(target);
-				if (te && !te->IsFree()) {
-					IPlayerInfo *tpi = playerinfomanager->GetPlayerInfo(te);
-					if (tpi) {
-						Vector tp = tpi->GetAbsOrigin();
-						Vector mp = pi->GetAbsOrigin();
-						float dx = tp.x - mp.x;
-						float dy = tp.y - mp.y;
-						float len = sqrtf(dx*dx + dy*dy);
-						if (len > 1.0f) { dirX = dx / len; dirY = dy / len; }
-					}
-				}
-			}
-			IServerUnknown *iu = e->GetUnknown();
-			void *baseEnt = iu ? (void *)iu->GetBaseEntity() : NULL;
-			if (baseEnt && m_iMaxspeedOffset != INVALID_OFFSET) {
-				float boost = ss_bot_push_maxspeed_boost.GetFloat();
-				if (boost > 0.0f)
-					*(float *)((char *)baseEnt + m_iMaxspeedOffset) = boost;
-			}
-			if (baseEnt && m_iVelXOffset != INVALID_OFFSET && m_iVelYOffset != INVALID_OFFSET) {
-				float vboost = ss_bot_push_velocity_boost.GetFloat();
-				if (vboost > 0.0f) {
-					*(float *)((char *)baseEnt + m_iVelXOffset) = dirX * vboost;
-					*(float *)((char *)baseEnt + m_iVelYOffset) = dirY * vboost;
-				}
-			}
-		}
-
-		if (m_iStuckRecoveryTicks[client] == 0) {
-			m_iStuckFailCount[client]       = 0;
-			m_bStuckAgainstPushable[client] = false;
-		}
+		if (m_iStuckRecoveryTicks[client] == 0)
+			m_iStuckFailCount[client] = 0;
 		return true;
 	}
 
@@ -1179,8 +1081,6 @@ bool SSBotsPlugin::HandleStuck(int client, CBotCmd &cmd)
 					if (idx > 0 && idx < 2048) {
 						hitPushable = true;
 						hitEntIdx   = idx;
-						m_flStuckPushDirX[client] = fwd.x;
-						m_flStuckPushDirY[client] = fwd.y;
 					}
 				}
 			}
@@ -1202,7 +1102,6 @@ bool SSBotsPlugin::HandleStuck(int client, CBotCmd &cmd)
 		if (m_iStuckFailCount[client] >= threshold) {
 			m_iStuckRecoveryTicks[client]   = ss_bot_stuck_recovery_ticks.GetInt();
 			m_iStuckStrafeDir[client]       = (rand() & 1) ? 1 : -1;
-			m_bStuckAgainstPushable[client] = hitPushable;
 			if (ss_bot_stuck_debug.GetInt()) {
 				const char *name = pi->GetName() ? pi->GetName() : "?";
 				const char *blockerCls = "?";
@@ -1500,14 +1399,26 @@ void SSBotsPlugin::DriveBot(int client)
 
 	float dist = 0.0f;
 	int target;
-	if (team == TEAM_SUICIDERS && ss_bot_target_assign.GetInt())
+	if (team == TEAM_SUICIDERS && ss_bot_target_assign.GetInt()) {
 		target = FindAssignedEnemy(client, enemyTeam, dist);
-	else
+		// Threat override only matters here: in nearest mode the target already is the nearest.
+		target = MaybeRetargetThreat(client, enemyTeam, target, dist);
+	} else {
 		target = FindNearestEnemy(client, enemyTeam, dist);
-
-	// Dynamic retarget: if a non-selected enemy is within threat range,
-	// switch to them (with hold-time hysteresis so we don't thrash).
-	target = MaybeRetargetThreat(client, enemyTeam, target, dist);
+		// Hysteresis: keep a freshly acquired target for hold_ticks before switching.
+		int cur = m_iCurrentTarget[client];
+		int age = gpGlobals->tickcount - m_iTargetAcquiredTick[client];
+		if (cur > 0 && cur < MAX_SS_PLAYERS && target != cur
+			&& age < ss_bot_target_hold_ticks.GetInt()) {
+			edict_t *ce = PEntityOfEntIndex(cur);
+			IPlayerInfo *cpi = (ce && !ce->IsFree()) ? playerinfomanager->GetPlayerInfo(ce) : NULL;
+			if (cpi && !cpi->IsDead() && cpi->GetTeamIndex() == enemyTeam) {
+				target = cur;
+				Vector d = cpi->GetAbsOrigin() - pi->GetAbsOrigin();
+				dist = sqrtf(d.x*d.x + d.y*d.y + d.z*d.z);
+			}
+		}
+	}
 
 	if (target != m_iCurrentTarget[client])
 		OnTargetChanged(client, target);
@@ -1571,6 +1482,13 @@ void SSBotsPlugin::DriveBot(int client)
 	if (!tgtPI) { ctrl->RunPlayerMove(&cmd); return; }
 	Vector tgtPos = tgtPI->GetAbsOrigin();
 
+	// LOS ray trace is computed at most once per tick.
+	int losState = -1;
+	auto hasLOS = [&]() {
+		if (losState < 0) losState = HasLineOfSight(client, target) ? 1 : 0;
+		return losState == 1;
+	};
+
 	// -------- Waypoint navigation --------
 	// Both teams can use waypoints. If the bot has direct LOS to its target,
 	// the waypoint network is skipped — bot walks straight at the enemy.
@@ -1579,13 +1497,8 @@ void SSBotsPlugin::DriveBot(int client)
 	// fire / detonate at them while navigating.
 	Vector moveTarget = tgtPos;
 	bool useWaypoint  = false;
-	bool targetVisible = false;
 	if (ss_bot_waypoints_enabled.GetInt() && m_iWaypointCount > 0) {
-		bool skipForLOS = false;
-		if (ss_bot_waypoint_skip_los.GetInt()) {
-			targetVisible = HasLineOfSight(client, target);
-			skipForLOS = targetVisible;
-		}
+		bool skipForLOS = ss_bot_waypoint_skip_los.GetInt() && hasLOS();
 
 		if (skipForLOS) {
 			// Drop any current waypoint — direct path is clear.
@@ -1643,7 +1556,7 @@ void SSBotsPlugin::DriveBot(int client)
 		// Detonate only if in range AND reaction-time passed AND LOS clear.
 		if (dist <= ss_bot_suicider_detonate_range.GetFloat()
 			&& ReactionReady(client)) {
-			bool los = !losRequired || HasLineOfSight(client, target);
+			bool los = !losRequired || hasLOS();
 			if (los) cmd.buttons |= IN_ATTACK;
 		}
 	} else if (team == TEAM_SURVIVORS) {
@@ -1667,51 +1580,8 @@ void SSBotsPlugin::DriveBot(int client)
 		// Fire only if in range AND reaction-time passed AND LOS clear.
 		if (dist <= ss_bot_survivor_fire_range.GetFloat()
 			&& ReactionReady(client)) {
-			bool los = !losRequired || HasLineOfSight(client, target);
+			bool los = !losRequired || hasLOS();
 			if (los) cmd.buttons |= IN_ATTACK;
-		}
-	}
-
-	// Continuous push assist — detect pushable in front. If found, we apply
-	// the velocity/maxspeed boost AFTER RunPlayerMove so CGameMovement
-	// can't clip it back to 0. The next entity-physics tick (which is
-	// where player-vs-prop impulse actually gets applied) reads our
-	// boosted m_vecVelocity and shoves the prop.
-	bool   pushActive = false;
-	Vector pushDir(0,0,0);
-	if (ss_bot_push_assist.GetInt()
-		&& enginetrace
-		&& cmd.forwardmove > ss_bot_push_assist_min_forwardmove.GetFloat()) {
-		QAngle curAng = pi->GetAbsAngles();
-		const float yawOffsets[3] = { 0.0f, -25.0f, 25.0f };
-		const float heights[3]    = { 8.0f, 32.0f, 56.0f };
-		float probeDist = ss_bot_push_assist_range.GetFloat();
-		for (int yo = 0; yo < 3 && !pushActive; yo++) {
-			float yawRad = (curAng.y + yawOffsets[yo]) * (float)M_PI / 180.0f;
-			Vector fwd(cosf(yawRad), sinf(yawRad), 0.0f);
-			for (int h = 0; h < 3 && !pushActive; h++) {
-				Vector start = pi->GetAbsOrigin(); start.z += heights[h];
-				Vector end = start + fwd * probeDist;
-				Ray_t ray;
-				ray.Init(start, end);
-				CBotLOSFilter filter(e->GetIServerEntity(), NULL);
-				trace_t tr;
-				enginetrace->TraceRay(ray, MASK_SHOT, &filter, &tr);
-				if (tr.fraction < 1.0f && tr.m_pEnt != NULL) {
-					IHandleEntity *ihe = (IHandleEntity *)tr.m_pEnt;
-					int idx = ihe->GetRefEHandle().GetEntryIndex();
-					if (idx > 0 && idx < 2048) {
-						pushActive = true;
-						pushDir = fwd;
-					}
-				}
-			}
-		}
-		if (pushActive && ss_bot_push_debug.GetInt()) {
-			const char *nm = pi->GetName() ? pi->GetName() : "?";
-			Vector pos = pi->GetAbsOrigin();
-			Msg("[ss_bots push] %s vel-boost dir=(%.2f,%.2f) at (%.0f,%.0f,%.0f)\n",
-				nm, pushDir.x, pushDir.y, pos.x, pos.y, pos.z);
 		}
 	}
 
@@ -1720,25 +1590,6 @@ void SSBotsPlugin::DriveBot(int client)
 	m_flLastSidemove[client]    = cmd.sidemove;
 
 	ctrl->RunPlayerMove(&cmd);
-
-	// Post-RunPlayerMove velocity write. See comment above.
-	if (pushActive) {
-		IServerUnknown *iu = e->GetUnknown();
-		void *baseEnt = iu ? (void *)iu->GetBaseEntity() : NULL;
-		if (baseEnt && m_iMaxspeedOffset != INVALID_OFFSET) {
-			float boost = ss_bot_push_maxspeed_boost.GetFloat();
-			if (boost > 0.0f)
-				*(float *)((char *)baseEnt + m_iMaxspeedOffset) = boost;
-		}
-		if (baseEnt && m_iVelXOffset != INVALID_OFFSET
-			&& m_iVelYOffset != INVALID_OFFSET) {
-			float vboost = ss_bot_push_velocity_boost.GetFloat();
-			if (vboost > 0.0f) {
-				*(float *)((char *)baseEnt + m_iVelXOffset) = pushDir.x * vboost;
-				*(float *)((char *)baseEnt + m_iVelYOffset) = pushDir.y * vboost;
-			}
-		}
-	}
 }
 
 //======================================================================
@@ -2155,7 +2006,7 @@ CON_COMMAND(ss_bot_help, "Show a list of all SS Bots commands and tuning cvars")
 	Msg("     many waypoints; the bots walk straight when they have line of sight.\n");
 	Msg("  5) Console: ss_waypoint_trace 0     (stop)\n");
 	Msg("  6) Console: ss_waypoint_save\n");
-	Msg("  7) File goes to addons/sourcemod/data/ss_bots_waypoints/<mapname>.txt\n");
+	Msg("  7) File goes to addons/ss_bots_mm/waypoints/<mapname>.txt\n");
 	Msg("\n");
 	Msg("=============================================================\n");
 	Msg("\n");
@@ -2192,7 +2043,7 @@ static int g_iPushLastLogTick    = 0;
 ConVar ss_bot_push_apply_log("ss_bot_push_apply_log", "0", 0,
 	"Verbose log every push-apply call (very spammy).");
 ConVar ss_bot_push_iface("ss_bot_push_iface", "0", 0,
-	"vphysics interface layout: 0 = V32 (current orangebox header), 1 = V30 (older). Use ss_bot_push_diag to identify which one SS uses.");
+	"vphysics interface layout: 0 = V32 (current orangebox header), 1 = V30 (older). SS uses V32.");
 
 static bool IsPointerPlausible(uintptr_t p)
 {
@@ -2271,42 +2122,6 @@ CON_COMMAND(ss_bot_push_stats,
 		g_iPushAcceptedCount, g_iPushRejectedCount);
 }
 
-CON_COMMAND(ss_bot_push_addvel,
-	"Internal alt: add velocity instead of force. Args: <vphysptr> <vx> <vy> <vz>")
-{
-	if (args.ArgC() < 5) {
-		Msg("ss_bot_push_addvel: need <ptr> <vx> <vy> <vz>\n");
-		return;
-	}
-	uintptr_t rawPtr = (uintptr_t)strtoul(args.Arg(1), NULL, 10);
-	float vx = (float)atof(args.Arg(2));
-	float vy = (float)atof(args.Arg(3));
-	float vz = (float)atof(args.Arg(4));
-
-	if (!IsPointerPlausible(rawPtr)) {
-		g_iPushRejectedCount++;
-		return;
-	}
-	if (!IsFiniteForce(vx, vy, vz)) {
-		g_iPushRejectedCount++;
-		Msg("[ss_bot_push] REJECT NaN/Inf velocity ptr=0x%p (%.3f,%.3f,%.3f)\n",
-			(void*)rawPtr, vx, vy, vz);
-		return;
-	}
-	void *pPhysRaw = (void*)rawPtr;
-	Vector vel(vx, vy, vz);
-	if (ss_bot_push_iface.GetInt() == 1) {
-		((VPhysicsInterfaceV30::IPhysicsObject*)pPhysRaw)->AddVelocity(&vel, NULL);
-	} else {
-		((IPhysicsObject*)pPhysRaw)->AddVelocity(&vel, NULL);
-	}
-	g_iPushAcceptedCount++;
-	if (ss_bot_push_apply_log.GetBool()) {
-		Msg("[ss_bot_push] addvel (iface=%d) ptr=0x%p vel=(%.1f,%.1f,%.1f)\n",
-			ss_bot_push_iface.GetInt(), (void*)rawPtr, vx, vy, vz);
-	}
-}
-
 CON_COMMAND(ss_bot_push_wake,
 	"Internal: wake up a vphysics object. Arg: <vphysptr>")
 {
@@ -2319,94 +2134,6 @@ CON_COMMAND(ss_bot_push_wake,
 	} else {
 		((IPhysicsObject*)pPhysRaw)->Wake();
 	}
-}
-
-//----------------------------------------------------------------------
-// Diagnostic: read back values via BOTH interfaces, log whichever returns
-// something that looks plausible. The interface that returns:
-//   IsAsleep ∈ {0,1}   AND
-//   Mass    ∈ [0.01, 100000]
-// is the right one for SS's vphysics.dll.
-//----------------------------------------------------------------------
-CON_COMMAND(ss_bot_push_diag,
-	"Read mass/asleep via both V30 and V32 layout to detect which one SS uses. Arg: <vphysptr>")
-{
-	if (args.ArgC() < 2) {
-		Msg("usage: ss_bot_push_diag <ptr>\n");
-		return;
-	}
-	uintptr_t rawPtr = (uintptr_t)strtoul(args.Arg(1), NULL, 10);
-	if (!IsPointerPlausible(rawPtr)) {
-		Msg("[diag] ptr 0x%p not plausible\n", (void*)rawPtr);
-		return;
-	}
-	void *pRaw = (void*)rawPtr;
-
-	// V32 reads
-	IPhysicsObject *v32 = (IPhysicsObject*)pRaw;
-	bool  v32Static  = v32->IsStatic();
-	bool  v32Asleep  = v32->IsAsleep();
-	float v32Mass    = v32->GetMass();
-
-	// V30 reads
-	VPhysicsInterfaceV30::IPhysicsObject *v30 = (VPhysicsInterfaceV30::IPhysicsObject*)pRaw;
-	bool  v30Static  = v30->IsStatic();
-	bool  v30Asleep  = v30->IsAsleep();
-	float v30Mass    = v30->GetMass();
-
-	Msg("[diag] ptr=0x%p\n", pRaw);
-	Msg("  V32 layout: IsStatic=%d IsAsleep=%d Mass=%.3f\n",
-		(int)v32Static, (int)v32Asleep, v32Mass);
-	Msg("  V30 layout: IsStatic=%d IsAsleep=%d Mass=%.3f\n",
-		(int)v30Static, (int)v30Asleep, v30Mass);
-	Msg("  -> use ss_bot_push_iface 0 for V32, 1 for V30. The layout whose Mass\n");
-	Msg("     looks like a real number (0.1..1000 typical for a bush) is right.\n");
-}
-
-// State dump using ONLY safe-slot methods (slot < 30). High-slot methods
-// vary per layout and crash if SS's vtable doesn't extend that far.
-CON_COMMAND(ss_bot_push_diag_full,
-	"Safe-slot state dump via both V30 and V32 layouts. Arg: <ptr>")
-{
-	if (args.ArgC() < 2) { Msg("usage: ss_bot_push_diag_full <ptr>\n"); return; }
-	uintptr_t rawPtr = (uintptr_t)strtoul(args.Arg(1), NULL, 10);
-	if (!IsPointerPlausible(rawPtr)) { Msg("[diag2] bad ptr\n"); return; }
-	void *pRaw = (void*)rawPtr;
-
-	IPhysicsObject *v32 = (IPhysicsObject*)pRaw;
-	VPhysicsInterfaceV30::IPhysicsObject *v30 = (VPhysicsInterfaceV30::IPhysicsObject*)pRaw;
-
-	// Only low-slot, bool/float-returning, void-arg methods:
-	//   V32 slots used: 1 IsStatic, 2 IsAsleep, 29 GetMass
-	//   V30 slots used: 1 IsStatic, 4 IsAsleep, 14 GetMass
-	Msg("[diag-safe] ptr=0x%p\n", pRaw);
-	Msg("  V32: IsStatic=%d  IsAsleep=%d  GetMass=%.4f\n",
-		(int)v32->IsStatic(), (int)v32->IsAsleep(), v32->GetMass());
-	Msg("  V30: IsStatic=%d  IsAsleep=%d  GetMass=%.4f\n",
-		(int)v30->IsStatic(), (int)v30->IsAsleep(), v30->GetMass());
-	Msg("  Interpretation:\n");
-	Msg("    V32 Mass exactly 1.0000 = suspicious (default ctor value or hit wrong field)\n");
-	Msg("    V30 Mass like 1.875 = looks like real measurement → V30 likely correct\n");
-}
-
-CON_COMMAND(ss_bot_push_enable_motion,
-	"Force EnableMotion(true) + Wake on a vphys object. Args: <ptr> [iface 0|1]")
-{
-	if (args.ArgC() < 2) { Msg("usage: ss_bot_push_enable_motion <ptr> [iface]\n"); return; }
-	uintptr_t rawPtr = (uintptr_t)strtoul(args.Arg(1), NULL, 10);
-	int iface = (args.ArgC() >= 3) ? atoi(args.Arg(2)) : ss_bot_push_iface.GetInt();
-	if (!IsPointerPlausible(rawPtr)) { Msg("[enable] bad ptr\n"); return; }
-	void *pRaw = (void*)rawPtr;
-	if (iface == 1) {
-		auto p = (VPhysicsInterfaceV30::IPhysicsObject*)pRaw;
-		p->EnableMotion(true);
-		p->Wake();
-	} else {
-		auto p = (IPhysicsObject*)pRaw;
-		p->EnableMotion(true);
-		p->Wake();
-	}
-	Msg("[enable] motion+wake on 0x%p iface=%d\n", pRaw, iface);
 }
 
 CON_COMMAND(ss_bot_push_setvel,
@@ -2442,41 +2169,6 @@ CON_COMMAND(ss_bot_push_setvel,
 	}
 }
 
-// Manual vtable-slot caller for emergency-debugging when neither V30 nor V32
-// works. Calls vtable[slot](this, &vec) — most vphysics fns that take a single
-// vector use this signature. Args: <ptr> <slot_index> <fx> <fy> <fz>
-CON_COMMAND(ss_bot_push_vtcall,
-	"Manual vtable slot caller. Args: <ptr> <slot> <fx> <fy> <fz>")
-{
-	if (args.ArgC() < 6) {
-		Msg("usage: ss_bot_push_vtcall <ptr> <slot> <fx> <fy> <fz>\n");
-		return;
-	}
-	uintptr_t rawPtr = (uintptr_t)strtoul(args.Arg(1), NULL, 10);
-	int slot         = atoi(args.Arg(2));
-	float fx         = (float)atof(args.Arg(3));
-	float fy         = (float)atof(args.Arg(4));
-	float fz         = (float)atof(args.Arg(5));
-	if (!IsPointerPlausible(rawPtr)) { Msg("[vtcall] bad ptr\n"); return; }
-	if (!IsFiniteForce(fx, fy, fz))  { Msg("[vtcall] bad force\n"); return; }
-	if (slot < 0 || slot > 100)      { Msg("[vtcall] bad slot\n"); return; }
-
-	Vector force(fx, fy, fz);
-	void *pObj = (void*)rawPtr;
-	void **vt = *(void***)pObj;
-	void *fn = vt[slot];
-
-	// Call as __thiscall void(const Vector&). MSVC x86 puts `this` in ECX
-	// and `&force` on the stack. We use __fastcall with a dummy second arg
-	// to trick the compiler into emitting ECX-this then push-arg.
-	typedef void (__fastcall *FastCallVec)(void *, void *dummy, const Vector *);
-	FastCallVec call = (FastCallVec)fn;
-	call(pObj, NULL, &force);
-
-	Msg("[vtcall] called slot=%d on ptr=0x%p with force=(%.1f,%.1f,%.1f)\n",
-		slot, pObj, fx, fy, fz);
-}
-
 //======================================================================
 // Plugin info strings
 //======================================================================
@@ -2486,6 +2178,6 @@ const char *SSBotsPlugin::GetName()        { return "Suicide Survival Bots (MM)"
 const char *SSBotsPlugin::GetDescription() { return "Autonomous bots for Suicide Survival"; }
 const char *SSBotsPlugin::GetURL()         { return ""; }
 const char *SSBotsPlugin::GetLicense()     { return "Public Domain"; }
-const char *SSBotsPlugin::GetVersion()     { return "1.7.0"; }
+const char *SSBotsPlugin::GetVersion()     { return "2.0.0"; }
 const char *SSBotsPlugin::GetDate()        { return __DATE__; }
 const char *SSBotsPlugin::GetLogTag()      { return "SSBOTS"; }

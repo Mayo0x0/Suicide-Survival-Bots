@@ -81,6 +81,7 @@ public: // bot management
 	int  FindNearestEnemy(int client, int enemyTeam, float &outDist);
 	int  AutoBalanceTeam();
 	bool IsValidClient(int client);
+	void ResetBotState(int client);
 
 public: // offset discovery (SendProp walking)
 	void DiscoverOffsets();
@@ -143,11 +144,8 @@ public: // waypoint system
 	int     m_iStuckRecoveryTicks[MAX_SS_PLAYERS];  // >0 = recovery active, decreases
 	int     m_iStuckStrafeDir[MAX_SS_PLAYERS];      // -1 or +1 during recovery
 	float   m_flLastDistToTarget[MAX_SS_PLAYERS];   // for progress-toward-target check
-	bool    m_bStuckAgainstPushable[MAX_SS_PLAYERS];// last stuck trace hit an entity
 	float   m_flLastForwardmove[MAX_SS_PLAYERS];    // last frame's forwardmove — intent gate
 	float   m_flLastSidemove[MAX_SS_PLAYERS];       // last frame's sidemove
-	float   m_flStuckPushDirX[MAX_SS_PLAYERS];      // X unit-vector toward where pushable was detected
-	float   m_flStuckPushDirY[MAX_SS_PLAYERS];
 
 	// Quota throttle.
 	int     m_iQuotaNextCheckTick;

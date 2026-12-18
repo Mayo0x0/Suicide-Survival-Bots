@@ -11,28 +11,6 @@
 
 #include <sourcemod>
 
-#define FL_CLIENT      (1 << 8)   // Not the same constant as below — in some
-                                   // SDKs, FL_CLIENT is (1 << 8) but that is
-                                   // also FL_FAKECLIENT. We rely on m_fFlags
-                                   // defined in server SDK:
-                                   //   FL_CLIENT       = (1 << 8)
-                                   //   FL_FAKECLIENT   = (1 << 8)  -- same bit
-                                   // Actually different: see const.h
-#undef FL_CLIENT
-#define FL_CLIENT       (1 << 8)   // Source SDK const.h: FL_CLIENT = (1<<8)
-#define FL_FAKECLIENT   (1 << 8)   // oops — let's verify
-
-// Actually per orangebox SDK public/const.h:
-//   FL_ONGROUND   = (1<<0)
-//   FL_DUCKING    = (1<<1)
-//   ...
-//   FL_CLIENT     = (1<<8)      -- actual player (human)
-//   FL_FAKECLIENT = (1<<8)      -- would conflict, but we confirmed:
-// Corrected after reading source: FL_CLIENT is somewhere else.
-// The canonical value from orangebox/public/const.h is:
-//   #define FL_FAKECLIENT  (1<<8)
-// which is what we want.
-
 public Plugin myinfo = {
     name        = "SS Bot FakeClient Flag Fix",
     author      = "ss_bots",

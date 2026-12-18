@@ -69,6 +69,13 @@ int   g_iPropStuckTicks[MAX_PROP_TRACK];
 int   g_iPropLastSeenTick[MAX_PROP_TRACK];
 int   g_iCurrentTick = 0;
 
+// Cached list of pushable props (entity references), rebuilt every
+// PROP_CACHE_TICKS so the per-bot loop doesn't scan all edicts + classnames.
+#define PROP_CACHE_TICKS 15   // ~1s at TICK_INTERVAL
+int   g_iPropRefs[MAX_PROP_TRACK];
+int   g_iPropCount = 0;
+int   g_iPropCacheTick = -PROP_CACHE_TICKS;
+
 public void OnPluginStart()
 {
 	g_cvEnabled      = CreateConVar("ss_botpush_enabled",      "1",     "Master switch.");
@@ -95,14 +102,18 @@ public void OnPluginStart()
 		"Apply a manual VPhysics push to the prop you're looking at. Args: [magnitude]");
 	RegConsoleCmd("ss_botpush_vel_here",  Cmd_VelHere,
 		"Directly set velocity on the prop you're looking at (bypasses force calc). Args: [speed]");
-	RegConsoleCmd("ss_botpush_enable_here", Cmd_EnableHere,
-		"EnableMotion(true)+Wake on prop you're looking at. Run this if prop is frozen.");
 	RegConsoleCmd("ss_botpush_status",    Cmd_Status,
 		"Show plugin status + cvars");
 
 	CreateTimer(TICK_INTERVAL, Timer_PushTick, _, TIMER_REPEAT);
 
 	AutoExecConfig(true, "plugin.ss_botpush");
+}
+
+public void OnMapStart()
+{
+	g_iPropCount = 0;
+	g_iPropCacheTick = g_iCurrentTick - PROP_CACHE_TICKS;
 }
 
 // Show a welcome banner to real players when they connect, so they know the
@@ -299,25 +310,6 @@ public Action Cmd_VelHere(int client, int args)
 	return Plugin_Handled;
 }
 
-public Action Cmd_EnableHere(int client, int args)
-{
-	int caller = ResolveCaller(client);
-	if (caller < 1) { ReplyToCommand(client, "[ss_botpush] no real client"); return Plugin_Handled; }
-	int ent = FindTargetProp(caller, 400.0);
-	if (ent <= 0) { ReplyToCommand(client, "[ss_botpush] no pushable prop in front"); return Plugin_Handled; }
-	if (!HasPhysicsObjectField(ent)) {
-		ReplyToCommand(client, "[ss_botpush] ent=%d no vphysics field", ent);
-		return Plugin_Handled;
-	}
-	int ptr = GetPhysicsObjectPtr(ent);
-	if (ptr == 0) { ReplyToCommand(client, "[ss_botpush] m_pPhysicsObject NULL"); return Plugin_Handled; }
-
-	ServerCommand("ss_bot_push_enable_motion %d", ptr);
-	ServerCommand("ss_bot_push_diag_full %d", ptr);
-	ReplyToCommand(client, "[ss_botpush] enabled motion on ent=%d ptr=0x%08X (see console for diag)", ent, ptr);
-	return Plugin_Handled;
-}
-
 public Action Cmd_Status(int client, int args)
 {
 	ReplyToCommand(client, "[ss_botpush] enabled=%d mode=%s vel_per_tick=%.0f force=%.0f radius=%.0f height_off=%.0f min_speed=%.0f vertical=%.0f debug=%d",
@@ -405,6 +397,20 @@ float GetPropCurbBoost(int ent, int curbTicks, float curbBoost)
 	return 0.0;
 }
 
+void RebuildPropCache()
+{
+	g_iPropCount = 0;
+	int maxEnts = GetMaxEntities();
+	for (int ent = MaxClients + 1; ent < maxEnts && g_iPropCount < MAX_PROP_TRACK; ent++) {
+		if (!IsValidEntity(ent)) continue;
+		char cls[64];
+		GetEntityClassname(ent, cls, sizeof(cls));
+		if (!IsCandidatePropClass(cls)) continue;
+		if (!HasPhysicsObjectField(ent)) continue;
+		g_iPropRefs[g_iPropCount++] = EntIndexToEntRef(ent);
+	}
+}
+
 public Action Timer_PushTick(Handle timer)
 {
 	if (!g_cvEnabled.BoolValue) return Plugin_Continue;
@@ -427,7 +433,10 @@ public Action Timer_PushTick(Handle timer)
 
 	g_iCurrentTick++;
 
-	int maxEnts = GetMaxEntities();
+	if (g_iCurrentTick - g_iPropCacheTick >= PROP_CACHE_TICKS) {
+		RebuildPropCache();
+		g_iPropCacheTick = g_iCurrentTick;
+	}
 
 	for (int c = 1; c <= MaxClients; c++) {
 		if (!IsClientInGame(c)) continue;
@@ -474,15 +483,11 @@ public Action Timer_PushTick(Handle timer)
 
 		int pushedCount = 0;
 
-		// Sweep all server entities, push every pushable prop inside
-		// sphere(radius) AND in front cone (dot >= coneDot).
-		for (int ent = MaxClients + 1; ent < maxEnts; ent++) {
+		// Push every cached prop inside sphere(radius) AND in front cone (dot >= coneDot).
+		for (int p = 0; p < g_iPropCount; p++) {
 			if (pushedCount >= maxPerBot) break;
-			if (!IsValidEntity(ent)) continue;
-
-			char cls[64];
-			GetEntityClassname(ent, cls, sizeof(cls));
-			if (!IsCandidatePropClass(cls)) continue;
+			int ent = EntRefToEntIndex(g_iPropRefs[p]);
+			if (ent == INVALID_ENT_REFERENCE) continue;
 
 			float propPos[3];
 			if (!GetEntPropVector_Safe(ent, propPos)) continue;
@@ -499,7 +504,6 @@ public Action Timer_PushTick(Handle timer)
 			float dot = (toEnt[0]*pushDir[0] + toEnt[1]*pushDir[1]) / dist;
 			if (dot < effectiveCone) continue; // prop is behind / outside cone
 
-			if (!HasPhysicsObjectField(ent)) continue;
 			int ptr = GetPhysicsObjectPtr(ent);
 			if (ptr == 0) continue;
 
@@ -535,6 +539,7 @@ public Action Timer_PushTick(Handle timer)
 
 			if (debug) {
 				char bnm[32]; GetClientName(c, bnm, sizeof(bnm));
+				char cls[64]; GetEntityClassname(ent, cls, sizeof(cls));
 				LogMessage("[ss_botpush] bot=%s%s -> ent=%d cls=%s dist=%.0f dot=%.2f %s=(%.0f,%.0f,%.0f)%s",
 					bnm, botIsStuck ? "[STUCK]" : "",
 					ent, cls, dist, dot,
@@ -549,28 +554,6 @@ public Action Timer_PushTick(Handle timer)
 //----------------------------------------------------------------------
 // Helpers: forward trace from bot / client
 //----------------------------------------------------------------------
-
-int TraceForwardFromBot(int bot, float maxDist, float heightOff)
-{
-	float start[3], end[3], ang[3], fwd[3];
-	GetClientAbsOrigin(bot, start);
-	start[2] += heightOff;
-
-	GetClientEyeAngles(bot, ang);
-	GetAngleVectors(ang, fwd, NULL_VECTOR, NULL_VECTOR);
-	NormalizeVector(fwd, fwd);
-	end[0] = start[0] + fwd[0] * maxDist;
-	end[1] = start[1] + fwd[1] * maxDist;
-	end[2] = start[2] + fwd[2] * maxDist;
-
-	Handle tr = TR_TraceRayFilterEx(start, end, MASK_SHOT_HULL, RayType_EndPoint,
-		TraceFilter_NotSelf, bot);
-	int hit = -1;
-	if (TR_DidHit(tr)) hit = TR_GetEntityIndex(tr);
-	delete tr;
-	if (hit <= MaxClients) return -1; // hit world or another player
-	return hit;
-}
 
 int TraceForwardEntity(int caller, float maxDist)
 {

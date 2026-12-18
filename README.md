@@ -200,7 +200,7 @@ ss_waypoint_save               # write to disk
 ss_bot_ai 1
 ```
 
-File: `<mod>/addons/sourcemod/data/ss_bots_waypoints/<mapname>.txt`
+File: `<mod>/addons/ss_bots_mm/waypoints/<mapname>.txt`
 
 **Placement strategy**: we don't have A\* pathfinding. The bot picks the nearest waypoint toward its target and walks at it. Bots with line-of-sight to their target skip the waypoint network entirely. **So only place waypoints where bots would otherwise get stuck** — corners, around obstacles, doorways. Don't carpet wide-open areas; it adds overhead and can cause detours.
 
