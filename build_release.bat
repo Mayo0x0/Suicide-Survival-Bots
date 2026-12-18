@@ -12,6 +12,7 @@ rem    .\README.md
 rem    .\README.de.md
 rem    .\LICENSE
 rem    .\ss_bots_mm\ss_bots_mm.vdf
+rem    .\cfg\ss_bots_mm.cfg
 rem    .\ss_bots_mm\build\ss_bots_mm\ss_bots_mm.dll  (built by ambuild)
 rem    .\sourcemod_plugins\scripting\*.sp
 rem    .\sourcemod_plugins\plugins\*.smx              (built by spcomp)
@@ -47,6 +48,7 @@ echo.
 rem ---- Source paths (all relative to repo) -----------------------------------
 set "MM_DLL=%REPO%\ss_bots_mm\build\ss_bots_mm\ss_bots_mm.dll"
 set "VDF=%REPO%\ss_bots_mm\ss_bots_mm.vdf"
+set "CFG=%REPO%\cfg\ss_bots_mm.cfg"
 set "SP_DIR=%REPO%\sourcemod_plugins\scripting"
 set "SMX_DIR=%REPO%\sourcemod_plugins\plugins"
 
@@ -61,9 +63,11 @@ call :check "%REPO%\README.de.md"             "README.de.md"
 if errorlevel 1 set "MISSING=1"
 call :check "%REPO%\LICENSE"                  "LICENSE"
 if errorlevel 1 set "MISSING=1"
-call :check "%MM_DLL%"                        "ss_bots_mm.dll  (run ambuild?)"
+call :check "%MM_DLL%"                        "ss_bots_mm.dll - run ambuild?"
 if errorlevel 1 set "MISSING=1"
 call :check "%VDF%"                           "ss_bots_mm.vdf"
+if errorlevel 1 set "MISSING=1"
+call :check "%CFG%"                           "ss_bots_mm.cfg"
 if errorlevel 1 set "MISSING=1"
 call :check "%SP_DIR%\ss_flagfix.sp"          "ss_flagfix.sp"
 if errorlevel 1 set "MISSING=1"
@@ -71,11 +75,11 @@ call :check "%SP_DIR%\ss_botpush.sp"          "ss_botpush.sp"
 if errorlevel 1 set "MISSING=1"
 call :check "%SP_DIR%\ss_propobserve.sp"      "ss_propobserve.sp"
 if errorlevel 1 set "MISSING=1"
-call :check "%SMX_DIR%\ss_flagfix.smx"        "ss_flagfix.smx  (run spcomp?)"
+call :check "%SMX_DIR%\ss_flagfix.smx"        "ss_flagfix.smx - run spcomp?"
 if errorlevel 1 set "MISSING=1"
-call :check "%SMX_DIR%\ss_botpush.smx"        "ss_botpush.smx  (run spcomp?)"
+call :check "%SMX_DIR%\ss_botpush.smx"        "ss_botpush.smx - run spcomp?"
 if errorlevel 1 set "MISSING=1"
-call :check "%SMX_DIR%\ss_propobserve.smx"    "ss_propobserve.smx  (run spcomp?)"
+call :check "%SMX_DIR%\ss_propobserve.smx"    "ss_propobserve.smx - run spcomp?"
 if errorlevel 1 set "MISSING=1"
 
 if defined MISSING (
@@ -98,6 +102,7 @@ rem ---- Create directory tree -------------------------------------------------
 echo Creating directory tree...
 mkdir "%OUT_DIR%"                                          >NUL 2>&1
 mkdir "%OUT_DIR%\addons"                                   >NUL 2>&1
+mkdir "%OUT_DIR%\cfg"                                      >NUL 2>&1
 mkdir "%OUT_DIR%\addons\metamod"                           >NUL 2>&1
 mkdir "%OUT_DIR%\addons\sourcemod"                         >NUL 2>&1
 mkdir "%OUT_DIR%\addons\sourcemod\scripting"               >NUL 2>&1
@@ -113,6 +118,7 @@ rem ---- Copy MM plugin --------------------------------------------------------
 echo Copying MM plugin DLL + VDF...
 copy /Y "%MM_DLL%" "%OUT_DIR%\addons\ss_bots_mm.dll"           >NUL
 copy /Y "%VDF%"    "%OUT_DIR%\addons\metamod\ss_bots_mm.vdf"   >NUL
+copy /Y "%CFG%"    "%OUT_DIR%\cfg\ss_bots_mm.cfg"              >NUL
 
 rem ---- Copy SP plugin sources + compiled -------------------------------------
 echo Copying SourceMod plugins ^(sources + compiled^)...
@@ -137,7 +143,7 @@ echo Writing INSTALL.txt...
 >>"%OUT_DIR%\INSTALL.txt" echo    Download: https://www.sourcemod.net/downloads.php?branch=stable
 >>"%OUT_DIR%\INSTALL.txt" echo    Extract into the same SuicideSurvival folder.
 >>"%OUT_DIR%\INSTALL.txt" echo.
->>"%OUT_DIR%\INSTALL.txt" echo 3. Extract the 'addons' folder from this archive
+>>"%OUT_DIR%\INSTALL.txt" echo 3. Extract the 'addons' and 'cfg' folders from this archive
 >>"%OUT_DIR%\INSTALL.txt" echo    into ^<mod^>/SuicideSurvival/, overwriting if asked.
 >>"%OUT_DIR%\INSTALL.txt" echo.
 >>"%OUT_DIR%\INSTALL.txt" echo 4. Launch the game, load a map, open the console ^(~^),

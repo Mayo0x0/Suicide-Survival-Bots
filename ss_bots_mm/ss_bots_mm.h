@@ -41,6 +41,9 @@
 #define MAX_WP_LINKS    8           // outgoing edges per waypoint
 #define MAX_TRAIL       200         // per-bot trail ring buffer
 #define INVALID_OFFSET  (-1)
+#define MAX_PUSH_TRACK  2048        // edict slots tracked for prop pushing
+
+class IPhysicsObject;
 
 class SSBotsPlugin : public ISmmPlugin, public IMetamodListener
 {
@@ -61,6 +64,7 @@ public: // hooks
 		bool loadGame, bool background);
 	void Hook_GameFrame(bool simulating);
 	void Hook_ClientDisconnect(edict_t *pEntity);
+	void Hook_SetCommandClient(int index);
 	void Hook_LevelShutdown(void);
 
 public: // info
@@ -104,10 +108,17 @@ public: // AI-behavior helpers
 	void OnTargetChanged(int client, int newTarget);
 	void CheckQuota();
 	void ApplyDifficultyPreset(const char *level);
+	int  FindNearestTarget(int client, int enemyTeam, float &outDist); // perception-aware
+	void UpdatePerception(int client, int enemyTeam);
+	bool GetBelievedPos(int client, int enemy, Vector &outPos);       // false = bot doesn't know it
+	int  FindNearestKnownEnemy(int client, int enemyTeam, float &outDist);
+	bool NavigateToward(int client, int team, const Vector &myPos, const Vector &goal, Vector &outMove);
+	int  PickRetreatWaypoint(const Vector &myPos, const Vector &threatPos);
 
 public: // debug visualization + waypoint trace
 	void DebugDrawWaypoints();
 	void DebugDrawBotTrails();
+	void DebugDrawBotPaths();
 	void UpdateWaypointTrace();
 	void SampleBotTrails();
 	void ClearBotTrails();
@@ -122,7 +133,9 @@ public: // waypoint system
 	int  Waypoints_FindBestTowardTarget(const Vector &myPos, const Vector &targetPos);
 	Vector Waypoints_Get(int idx);
 	void Waypoints_BuildGraph();
-	int  Waypoints_NextOnPath(const Vector &myPos, const Vector &targetPos); // node, -1 no route, -2 at goal
+	// node, -1 no route, -2 at goal. variance > 0 adds stable per-seed node costs (flanking).
+	int  Waypoints_NextOnPath(const Vector &myPos, const Vector &targetPos, int seed = 0,
+		float variance = 0.0f, int *outPath = NULL, int *outLen = NULL);
 	int  Waypoints_Generate(float spacing); // flood-fill from spawn points; returns waypoints added
 
 	// State (public so console-command callbacks can reach it)
@@ -153,11 +166,52 @@ public: // waypoint system
 	float   m_flLastForwardmove[MAX_SS_PLAYERS];    // last frame's forwardmove — intent gate
 	float   m_flLastSidemove[MAX_SS_PLAYERS];       // last frame's sidemove
 
+	// Per-bot personality (sampled in AddBot) and tactics.
+	float   m_flSkillAim[MAX_SS_PLAYERS];      // multiplier on aim error
+	float   m_flSkillReact[MAX_SS_PLAYERS];    // multiplier on reaction ticks
+	float   m_flSkillSpeed[MAX_SS_PLAYERS];    // multiplier on move speeds
+	int     m_iRouteSeed[MAX_SS_PLAYERS];      // flank route noise + zigzag phase
+	int     m_iStrafeDir[MAX_SS_PLAYERS];
+	int     m_iStrafeFlipTick[MAX_SS_PLAYERS];
+	int     m_iWanderWp[MAX_SS_PLAYERS];       // search target when no enemy is known
+	int     m_iWanderUntilTick[MAX_SS_PLAYERS]; // pick a new search target after this
+	bool    m_bProgressIntent[MAX_SS_PLAYERS]; // running straight at the target (stuck progress check)
+	float   m_flMoveDirX[MAX_SS_PLAYERS];      // intended move direction (unit), for prop push
+	float   m_flMoveDirY[MAX_SS_PLAYERS];
+	int     m_iMoveDirTick[MAX_SS_PLAYERS];
+
+	// Perception: tick/position at which bot [i] last saw or heard player [j].
+	int     m_iLastSeenTick[MAX_SS_PLAYERS][MAX_SS_PLAYERS];
+	Vector  m_vLastSeenPos[MAX_SS_PLAYERS][MAX_SS_PLAYERS];
+
+	// ss_bot_path visualization: goal each bot currently routes to.
+	bool    m_bPathsVisible;
+	Vector  m_vPathGoal[MAX_SS_PLAYERS];
+	bool    m_bPathGoalValid[MAX_SS_PLAYERS];
+
+	// Prop pushing (VPhysics). Offset handed over by ss_botpush.smx.
+	IPhysicsObject *GetPhysicsObject(int ent);
+	void    RebuildPushPropCache();
+	float   PropCurbBoost(int ent, const Vector &pos);
+	void    PushTick();
+	int     m_iPhysObjOffset;                 // CBaseEntity::m_pPhysicsObject
+	int     m_iPushTickCount;
+	int     m_iPushPropCacheTick;
+	int     m_iPushProps[MAX_PUSH_TRACK];
+	int     m_iPushPropCount;
+	int     m_iPushCount;                     // total pushes (status)
+	Vector  m_vPushBotLastPos[MAX_SS_PLAYERS];
+	int     m_iPushBotStuckTicks[MAX_SS_PLAYERS];
+	Vector  m_vPushPropLastPos[MAX_PUSH_TRACK];
+	int     m_iPushPropStuckTicks[MAX_PUSH_TRACK];
+	int     m_iPushPropLastSeen[MAX_PUSH_TRACK];
+
 	// Quota throttle.
 	int     m_iQuotaNextCheckTick;
 
 	// Waypoint trace mode (auto-drop waypoints as human walks around).
 	bool    m_bWaypointTraceActive;
+	int     m_iTraceClient;              // entindex recording waypoints (0 = first live human)
 	Vector  m_vLastTracedPos;
 	int     m_iDebugDrawNextTick;
 	bool    m_bWaypointsVisible;
@@ -172,6 +226,7 @@ public: // waypoint system
 	int     m_iAmmoArrayOffset;      // CBasePlayer::m_iAmmo[0]
 	int     m_iActiveWeaponOffset;   // CBaseCombatCharacter::m_hActiveWeapon
 	int     m_iClip1Offset;          // CBaseCombatWeapon::m_iClip1
+	int     m_iPrimaryAmmoTypeOffset; // CBaseCombatWeapon::m_iPrimaryAmmoType
 	int     m_iVelXOffset;           // CHL2MP_Player::m_vecVelocity[0] (abs)
 	int     m_iVelYOffset;           // CHL2MP_Player::m_vecVelocity[1] (abs)
 	int     m_iVelZOffset;           // CHL2MP_Player::m_vecVelocity[2] (abs)

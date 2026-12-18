@@ -21,7 +21,10 @@ Suicide Survival kam ohne Bot-Support, und der Quellcode der `server.dll` ist ni
 - ✅ Waypoint-System mit In-Game-Recorder + Visualisierung
 - ✅ **Direkter VPhysics-Push** — Bots schieben Physik-Props (Büsche, Kisten) realistisch (forensisch reverse-engineered)
 - ✅ Pro-Prop „Curb-Hop" — auf Bordsteinen festgeklemmte Props bekommen einen einmaligen Vertikal-Schubs
-- ✅ A\*-Pfadfindung über einen automatisch verknüpften Waypoint-Graphen
+- ✅ A\*-Pfadfindung über einen automatisch verknüpften Waypoint-Graphen, automatische Waypoint-Erzeugung
+- ✅ Wahrnehmung — Bots müssen Gegner sehen (Sichtfeld + Sichtlinie) oder hören, merken sich die letzte Position und suchen
+- ✅ Bot-Persönlichkeit (Streuung von Zielen / Reaktion / Tempo), Suicider-Zickzack + Flankieren, Survivor-Ausweichen + Rückzug
+- ✅ Gezieltes Springen über kniehohe Hindernisse
 
 ## Architektur
 
@@ -33,8 +36,8 @@ Suicide Survival ist ein 2008er HL2:DM-Mod mit eigener closed-source `server.dll
 | `engine->CreateFakeClient()` setzt `FL_FAKECLIENT` nicht auf der Player-Entity → `IBotManager::GetBotController()` liefert NULL | Kleines SourceMod-Plugin (`ss_flagfix.smx`) hookt `OnClientPutInServer` und setzt das Flag direkt via `SetEntProp` |
 | `IBotManager::CreateBot()` crasht den Mod | Nur `engine->CreateFakeClient()` + Flag-Fix verwenden |
 | Kein SDKCall-Support — `AcceptEntityInput`, `TeleportEntity`, `ActivateEntity` failen alle | Komplett umgehen; nur direkte Netprop-Writes und direkte vphysics-Calls |
-| Engine's `PerformObstaclePushaway` ist nicht in SS einkompiliert, Bots können keine Props schieben | `m_pPhysicsObject` aus dem datamap des Props lesen (via `FindDataMapInfo`/`GetEntData`), `IPhysicsObject::AddVelocity()` direkt aus dem MM-Plugin aufrufen |
-| Welche `IPhysicsObject`-Interface-Version benutzt SS? V30 oder V32? | Beide sind im SDK enthalten; Runtime-Diagnose vergleicht Mass-Werte um das richtige vtable-Layout zu identifizieren (V32 in SS) |
+| Engine's `PerformObstaclePushaway` ist nicht in SS einkompiliert, Bots können keine Props schieben | `ss_botpush.smx` ermittelt einmal pro Map den Datamap-Offset von `m_pPhysicsObject` (`FindDataMapInfo`); das MM-Plugin liest damit den Zeiger jedes Props und ruft `IPhysicsObject::AddVelocity()` direkt auf |
+| Welche `IPhysicsObject`-Interface-Version benutzt SS? V30 oder V32? | Einmalig ermittelt, indem Mass über beide vtable-Layouts ausgelesen wurde: SS nutzt V32 |
 
 ```
 Suicide Survival Server
@@ -47,7 +50,7 @@ Suicide Survival Server
 │   └── sourcemod/              ← SourceMod 1.11
 │       └── plugins/
 │           ├── ss_flagfix.smx     ← FL_FAKECLIENT-Setter (essenziell)
-│           ├── ss_botpush.smx     ← VPhysics-Push-Treiber
+│           ├── ss_botpush.smx     ← übergibt den Physik-Offset ans MM-Plugin (nötig fürs Schieben)
 │           └── ss_propobserve.smx ← forensischer Prop-Observer (optional)
 ```
 
@@ -67,6 +70,7 @@ suicide_survival_bots/
 │   ├── product.version
 │   ├── AMBuildScript
 │   └── configure.py
+├── cfg/ss_bots_mm.cfg          ← Einstellungs-Vorlage (in git)
 ├── sourcemod_plugins/          ← SP-Plugin-Sources (in git)
 │   ├── ss_flagfix.sp
 │   ├── ss_botpush.sp
@@ -138,6 +142,7 @@ copy /y ss_bots_mm\ss_bots_mm.vdf                    "%SS_DIR%\addons\metamod\"
 copy /y sourcemod_plugins\ss_flagfix.sp              "%SS_DIR%\addons\sourcemod\scripting\"
 copy /y sourcemod_plugins\ss_botpush.sp              "%SS_DIR%\addons\sourcemod\scripting\"
 copy /y sourcemod_plugins\ss_propobserve.sp          "%SS_DIR%\addons\sourcemod\scripting\"
+copy /y cfg\ss_bots_mm.cfg                           "%SS_DIR%\cfg\"
 :: Anschließend die .sp-Dateien wie oben kompilieren.
 ```
 
@@ -171,6 +176,9 @@ Nach dem Map-Load zeigt `meta list`:
 | `ss_bot_trail [0\|1]` | Farbiger Brotkrumen-Pfad pro Bot |
 | `ss_botpush_status` | Push-Parameter anzeigen |
 | `ss_botpush_debug 0\|1` | Verbose Push-Log |
+| `ss_bot_path [0\|1]` | Geplante A\*-Route jedes Bots zeichnen |
+| `ss_waypoint_generate [abstand]` | Waypoints automatisch erzeugen |
+| `ss_waypoint_delete [index]` | Nächsten Waypoint löschen (oder per Index) |
 
 ### Ausgewählte cvars
 
@@ -187,6 +195,13 @@ Nach dem Map-Load zeigt `meta list`:
 | `ss_botpush_radius` | 75 | Push-Sphere-Radius |
 | `ss_botpush_curb_boost` | 200 | Vertikal-Hop wenn Prop am Bordstein hängt |
 | `ss_botpush_stuck_ticks` | 10 | Ticks bis Bot als stuck markiert → 360°-Radial-Push |
+| `ss_bot_perception` | 1 | 1 = Bots müssen Gegner sehen/hören; 0 = sie wissen immer, wo alle sind |
+| `ss_bot_fov_deg` / `ss_bot_hearing_range` / `ss_bot_memory_seconds` | 120 / 400 / 6 | Sichtfeld, Hörweite, wie lange ein verlorener Gegner im Gedächtnis bleibt |
+| `ss_bot_skill_variance` | 0.3 | Streuung von Zielen, Reaktion und Tempo pro Bot |
+| `ss_bot_flank_variance` | 0.6 | Suicider verteilen sich auf verschiedene Routen |
+| `ss_bot_suicider_zigzag` / `ss_bot_survivor_strafe_speed` | 180 / 160 | Seitliches Zickzack / Ausweichen (0 = aus) |
+
+Eigene Einstellungen gehören in `<mod>/cfg/ss_bots_mm.cfg`; das Plugin führt die Datei bei jedem Mapstart aus (Vorlage im Repo).
 
 ## Waypoints automatisch erzeugen
 
@@ -254,6 +269,8 @@ ss_bots_release/
 ├── README.md                          ← deins, erklärt was zu tun ist
 ├── LICENSE                            ← deins (MIT)
 ├── THIRD-PARTY-LICENSES.md            ← MM:S + SM Lizenz-Notices falls gebundlet
+├── cfg/
+│   └── ss_bots_mm.cfg                 ← optional settings, run on every map start
 └── addons/
     ├── ss_bots_mm.dll                 ← kompiliertes MM-Plugin (x86, 32-bit)
     ├── metamod/
@@ -304,8 +321,7 @@ addons/
 | `meta list` zeigt das Plugin nicht | `ss_bots_mm.vdf` muss in `addons/metamod/` sein, nicht in `addons/` |
 | Lädt aber sagt „Plugin requires newer Metamod version (17 > 16)" | Falsche Metamod-Version. `git checkout 4fe356b` in `metamod-source/` und neu bauen |
 | Bots bewegen sich nicht (`ctrl=no` in `ss_bot_list`) | `ss_flagfix.smx` läuft nicht. Mit `sm plugins list` prüfen |
-| Props bewegen sich nicht wenn Bots schieben | `ss_botpush_status` — `mode` muss `velocity` sein (force-mode wird in SS auf 0 gedämpft) |
-| `ss_botpush_dumpptr` sagt „Data field m_pPhysicsObject is not an integer (11)" | Plugin veraltet; aktuelles `ss_botpush.sp` neu kompilieren (nutzt `FindDataMapInfo`) |
+| Props bewegen sich nicht wenn Bots schieben | `ss_botpush_status`: `offset` muss `ok` sein (sonst ist `ss_botpush.smx` nicht geladen) und `mode` muss `velocity` sein (force-mode wird in SS auf 0 gedämpft) |
 | Bots clippen durch Bäume / unpushbare Objekte | `ss_botpush_radius` nicht über ~100 erhöhen; große Werte verursachen False-Positive-Kollisionen |
 | Bots verkanten sich zwischen zwei Props | Sollte nach `ss_botpush_stuck_ticks` (default 10) automatisch via 360°-Push recovern. Senken um schneller zu reagieren |
 
