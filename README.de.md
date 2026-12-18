@@ -21,7 +21,7 @@ Suicide Survival kam ohne Bot-Support, und der Quellcode der `server.dll` ist ni
 - ✅ Waypoint-System mit In-Game-Recorder + Visualisierung
 - ✅ **Direkter VPhysics-Push** — Bots schieben Physik-Props (Büsche, Kisten) realistisch (forensisch reverse-engineered)
 - ✅ Pro-Prop „Curb-Hop" — auf Bordsteinen festgeklemmte Props bekommen einen einmaligen Vertikal-Schubs
-- ⏳ Vollständige A\*-Pfadfindung (Waypoints nutzen aktuell Nearest-Neighbor-Heuristik)
+- ✅ A\*-Pfadfindung über einen automatisch verknüpften Waypoint-Graphen
 
 ## Architektur
 
@@ -202,7 +202,11 @@ ss_bot_ai 1
 
 Datei: `<mod>/addons/ss_bots_mm/waypoints/<mapname>.txt`
 
-**Platzierungs-Strategie**: Wir haben keine A\*-Pfadfindung. Der Bot pickt den nächstgelegenen Waypoint Richtung Ziel und läuft drauf zu. Bots mit Sichtkontakt zum Ziel überspringen das Waypoint-Netz komplett. **Daher: Waypoints nur dort setzen, wo Bots sonst hängenbleiben würden** — Ecken, um Hindernisse herum, Türrahmen. Offene Flächen nicht mit Waypoints zupflastern; das verursacht Overhead und kann Umwege provozieren.
+Die Waypoint-Navigation ist standardmäßig aus; einschalten mit `ss_bot_waypoints_enabled 1`.
+
+**So funktioniert das Routing**: Waypoints werden automatisch verbunden, wenn sie höchstens `ss_bot_waypoint_link_distance` (Standard 256) auseinander liegen und eine spielergroße Box dazwischen passt. Schiebbare Props und Spieler blockieren keine Verbindung; Wände, statische Props und Stufen über 72 u schon. Ein Bot ohne Sichtkontakt zum Ziel berechnet per A\* die Route vom Waypoint, der ihm am nächsten ist, zum Waypoint, der dem Ziel am nächsten ist, und läuft sie ab. Neu geplant wird alle `ss_bot_waypoint_repath_ticks` (Standard 33 ≈ 0,5 s). Bots mit Sichtkontakt zum Ziel überspringen das Netz komplett. Findet der Graph keine Route, greift die alte Auswahl „nächster Waypoint Richtung Ziel“.
+
+**Platzierungs-Strategie**: **Zusammenhängende Ketten** entlang der Wege aufnehmen, die Bots nutzen sollen — durch Türen, um Ecken und Hindernisse —, sodass jeder Waypoint einen Nachbarn innerhalb von 256 u hat. Mit `ss_waypoint_visible 1` werden die Verbindungen als gelbe Linien gezeichnet (sobald die Aufnahme gestoppt ist); ein Waypoint ohne Linien ist isoliert und braucht einen Nachbarn. Offene Flächen brauchen weiterhin nur eine lockere Kette.
 
 ## Distribution / GitHub Release
 

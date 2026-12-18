@@ -21,7 +21,7 @@ Suicide Survival shipped no bot support and the mod's `server.dll` source was ne
 - ✅ Waypoint system with in-game recorder + visualizer
 - ✅ **Direct VPhysics push** — bots can shove physics props (bushes, crates) realistically (forensically reverse-engineered)
 - ✅ Per-prop "curb hop" — props stuck on small lips get a one-shot vertical boost
-- ⏳ Full A\* pathfinding (waypoints currently use nearest-neighbor heuristic)
+- ✅ A\* pathfinding over an auto-linked waypoint graph
 
 ## Architecture
 
@@ -202,7 +202,11 @@ ss_bot_ai 1
 
 File: `<mod>/addons/ss_bots_mm/waypoints/<mapname>.txt`
 
-**Placement strategy**: we don't have A\* pathfinding. The bot picks the nearest waypoint toward its target and walks at it. Bots with line-of-sight to their target skip the waypoint network entirely. **So only place waypoints where bots would otherwise get stuck** — corners, around obstacles, doorways. Don't carpet wide-open areas; it adds overhead and can cause detours.
+Waypoint navigation is off by default; enable it with `ss_bot_waypoints_enabled 1`.
+
+**How routing works**: waypoints are linked automatically when they are at most `ss_bot_waypoint_link_distance` (default 256) apart and a player-sized box fits between them. Pushable props and players don't block a link; walls, static props and steps higher than 72 u do. A bot that can't see its target runs A\* from the waypoint nearest to it to the waypoint nearest to the target and walks the route, re-planning every `ss_bot_waypoint_repath_ticks` (default 33 ≈ 0.5 s). Bots with line-of-sight to their target skip the network entirely. If the graph has no route, the old nearest-toward-target pick is used.
+
+**Placement strategy**: record **connected chains** along the routes bots should use — through doorways, around corners and obstacles — so every waypoint has a neighbor within 256 u. With `ss_waypoint_visible 1` the links are drawn as yellow lines (after recording is stopped); a waypoint without lines is isolated and needs a neighbor. Wide-open areas still need only a sparse chain.
 
 ## Distribution / GitHub release
 

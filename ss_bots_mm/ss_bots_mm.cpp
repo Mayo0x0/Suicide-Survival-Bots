@@ -179,6 +179,10 @@ ConVar ss_bot_waypoints_enabled("ss_bot_waypoints_enabled", "0", 0,
 	"Use waypoints for navigation (when target not directly reachable).");
 ConVar ss_bot_waypoint_reach_distance("ss_bot_waypoint_reach_distance", "80", 0,
 	"Distance at which a waypoint is considered reached.");
+ConVar ss_bot_waypoint_link_distance("ss_bot_waypoint_link_distance", "256", 0,
+	"Max distance (u) between two waypoints for an automatic A* link (needs a clear player-hull trace).");
+ConVar ss_bot_waypoint_repath_ticks("ss_bot_waypoint_repath_ticks", "33", 0,
+	"Ticks between A* route recomputations while following waypoints (33 ~= 0.5s).");
 ConVar ss_bot_waypoint_bias("ss_bot_waypoint_bias", "1.5", 0,
 	"Scoring multiplier for waypoint-to-target distance when picking next WP.");
 
@@ -300,6 +304,7 @@ void SSBotsPlugin::ResetBotState(int i)
 	m_flLastSidemove[i]      = 0.0f;
 	m_iTrailIdx[i]           = 0;
 	m_iTrailCount[i]         = 0;
+	m_iRepathTick[i]         = 0;
 }
 
 void SSBotsPlugin::Hook_ServerActivate(edict_t *pEdictList, int edictCount, int clientMax)
@@ -579,6 +584,7 @@ int SSBotsPlugin::GetBotBoltCount(int client)
 void SSBotsPlugin::Waypoints_Clear()
 {
 	m_iWaypointCount = 0;
+	m_bWpGraphDirty  = true;
 	for (int i = 0; i < MAX_SS_PLAYERS; i++)
 		m_iFollowingWaypoint[i] = -1;
 }
@@ -663,6 +669,7 @@ int SSBotsPlugin::Waypoints_AddAtPos(const Vector &pos)
 	m_Waypoints[m_iWaypointCount] = pos;
 	int idx = m_iWaypointCount;
 	m_iWaypointCount++;
+	m_bWpGraphDirty = true;
 	return idx;
 }
 
@@ -703,6 +710,169 @@ Vector SSBotsPlugin::Waypoints_Get(int idx)
 {
 	if (idx >= 0 && idx < m_iWaypointCount) return m_Waypoints[idx];
 	Vector v; v.Init(); return v;
+}
+
+// Vector::Length() needs mathlib (not linked), so distances are computed by hand.
+static inline float WpDist(const Vector &a, const Vector &b)
+{
+	float dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+	return sqrtf(dx*dx + dy*dy + dz*dz);
+}
+
+// Link traces ignore players and pushable props: bots shove those aside,
+// so they must not cut the graph. World, static props and everything else block.
+class CWaypointLinkFilter : public CTraceFilter
+{
+public:
+	virtual bool ShouldHitEntity(IHandleEntity *pEntity, int /*mask*/)
+	{
+		int idx = pEntity->GetRefEHandle().GetEntryIndex();
+		if (idx <= 0 || idx >= MAX_EDICTS) return true;
+		if (idx <= gpGlobals->maxClients) return false;
+		edict_t *e = PEntityOfEntIndex(idx);
+		const char *cls = e ? e->GetClassName() : NULL;
+		if (cls && (!strncmp(cls, "prop_physics", 12) || !strncmp(cls, "func_physbox", 12)))
+			return false;
+		return true;
+	}
+};
+
+// A directed link a->b exists if a player hull (raised by step height so
+// curbs don't block) fits along the segment, and b isn't a climb the bot
+// can't make.
+static const float kWpMaxRise = 72.0f; // shortcut: fixed climb limit (jump onto crate ~56u); make a cvar if maps need taller steps
+
+static bool WaypointLinkClear(const Vector &a, const Vector &b)
+{
+	if (b.z - a.z > kWpMaxRise) return false;
+	Ray_t ray;
+	ray.Init(a, b, Vector(-16.0f, -16.0f, 18.0f), Vector(16.0f, 16.0f, 72.0f));
+	CWaypointLinkFilter filter;
+	trace_t tr;
+	enginetrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+	return !tr.startsolid && tr.fraction >= 1.0f;
+}
+
+static bool HasLink(const int *links, int count, int target)
+{
+	for (int k = 0; k < count; k++) if (links[k] == target) return true;
+	return false;
+}
+
+struct WpCand { int idx; float d2; };
+static int CompareCand(const void *a, const void *b)
+{
+	float da = ((const WpCand *)a)->d2, db = ((const WpCand *)b)->d2;
+	return (da < db) ? -1 : (da > db) ? 1 : 0;
+}
+
+void SSBotsPlugin::Waypoints_BuildGraph()
+{
+	m_bWpGraphDirty = false;
+	for (int i = 0; i < m_iWaypointCount; i++) m_WpLinkCount[i] = 0;
+	if (!enginetrace) return;
+
+	float maxD = ss_bot_waypoint_link_distance.GetFloat();
+	float maxD2 = maxD * maxD;
+	static WpCand cand[MAX_WAYPOINTS];
+	int edges = 0;
+
+	for (int i = 0; i < m_iWaypointCount; i++) {
+		int n = 0;
+		for (int j = 0; j < m_iWaypointCount; j++) {
+			if (j == i) continue;
+			float dx = m_Waypoints[j].x - m_Waypoints[i].x;
+			float dy = m_Waypoints[j].y - m_Waypoints[i].y;
+			float dz = m_Waypoints[j].z - m_Waypoints[i].z;
+			float d2 = dx*dx + dy*dy + dz*dz;
+			if (d2 <= maxD2) { cand[n].idx = j; cand[n].d2 = d2; n++; }
+		}
+		qsort(cand, n, sizeof(WpCand), CompareCand);
+
+		// Nearest clear neighbors first, so the closest links win the slots.
+		for (int c = 0; c < n && m_WpLinkCount[i] < MAX_WP_LINKS; c++) {
+			int j = cand[c].idx;
+			if (HasLink(m_WpLinks[i], m_WpLinkCount[i], j)) continue;
+			if (!WaypointLinkClear(m_Waypoints[i], m_Waypoints[j])) continue;
+			m_WpLinks[i][m_WpLinkCount[i]++] = j;
+			edges++;
+			// Add the reverse edge now (if climbable) so j doesn't retrace this pair.
+			if (m_WpLinkCount[j] < MAX_WP_LINKS && !HasLink(m_WpLinks[j], m_WpLinkCount[j], i)
+				&& m_Waypoints[i].z - m_Waypoints[j].z <= kWpMaxRise) {
+				m_WpLinks[j][m_WpLinkCount[j]++] = i;
+				edges++;
+			}
+		}
+	}
+	META_LOG(g_PLAPI, "[ss_bots] waypoint graph: %d nodes, %d links", m_iWaypointCount, edges);
+}
+
+// A* from the waypoint nearest the bot to the waypoint nearest the target.
+// Returns the first node on the route that is not already within reach,
+// -2 when the bot is already at the goal node (walk straight at the target),
+// -1 when the graph has no route.
+int SSBotsPlugin::Waypoints_NextOnPath(const Vector &myPos, const Vector &targetPos)
+{
+	if (m_bWpGraphDirty) Waypoints_BuildGraph();
+	int start = Waypoints_FindNearest(myPos);
+	int goal  = Waypoints_FindNearest(targetPos);
+	if (start < 0 || goal < 0) return -1;
+
+	static float g[MAX_WAYPOINTS];
+	static int   came[MAX_WAYPOINTS];
+	static bool  closed[MAX_WAYPOINTS];
+	for (int i = 0; i < m_iWaypointCount; i++) { g[i] = 1.0e18f; came[i] = -1; closed[i] = false; }
+
+	// Binary min-heap on f = g + h with lazy deletion. Each relaxation pushes
+	// once, so the heap never exceeds edges + 1.
+	struct HeapItem { float f; int node; };
+	static HeapItem heap[MAX_WAYPOINTS * MAX_WP_LINKS + 1];
+	int hn = 0;
+	auto push = [&](float f, int node) {
+		int h = hn++;
+		heap[h].f = f; heap[h].node = node;
+		while (h > 0) {
+			int p = (h - 1) / 2;
+			if (heap[p].f <= heap[h].f) break;
+			HeapItem t = heap[p]; heap[p] = heap[h]; heap[h] = t; h = p;
+		}
+	};
+
+	g[start] = 0.0f;
+	push(WpDist(m_Waypoints[start], m_Waypoints[goal]), start);
+	while (hn > 0) {
+		int cur = heap[0].node;
+		heap[0] = heap[--hn];
+		for (int h = 0;;) {
+			int l = 2*h + 1, r = l + 1, m = h;
+			if (l < hn && heap[l].f < heap[m].f) m = l;
+			if (r < hn && heap[r].f < heap[m].f) m = r;
+			if (m == h) break;
+			HeapItem t = heap[m]; heap[m] = heap[h]; heap[h] = t; h = m;
+		}
+		if (closed[cur]) continue;
+		closed[cur] = true;
+		if (cur == goal) break;
+		for (int k = 0; k < m_WpLinkCount[cur]; k++) {
+			int nb = m_WpLinks[cur][k];
+			if (closed[nb]) continue;
+			float ng = g[cur] + WpDist(m_Waypoints[cur], m_Waypoints[nb]);
+			if (ng < g[nb]) {
+				g[nb] = ng;
+				came[nb] = cur;
+				push(ng + WpDist(m_Waypoints[nb], m_Waypoints[goal]), nb);
+			}
+		}
+	}
+	if (!closed[goal]) return -1;
+
+	static int path[MAX_WAYPOINTS];
+	int n = 0;
+	for (int v = goal; v != -1; v = came[v]) path[n++] = v; // goal ... start
+	float reach = ss_bot_waypoint_reach_distance.GetFloat();
+	for (int k = n - 1; k >= 0; k--)
+		if (WpDist(m_Waypoints[path[k]], myPos) >= reach) return path[k];
+	return -2;
 }
 
 //======================================================================
@@ -1167,6 +1337,16 @@ void SSBotsPlugin::DebugDrawWaypoints()
 		debugoverlay->AddBoxOverlay(m_Waypoints[i], mins, maxs, ang,
 			0, 255, 0, 64, duration); // green translucent box
 	}
+
+	// A* links as yellow lines. Not rebuilt while recording: every new
+	// waypoint would retrigger all link traces.
+	if (m_bWpGraphDirty && !m_bWaypointTraceActive) Waypoints_BuildGraph();
+	if (m_bWpGraphDirty) return;
+	Vector up(0, 0, 16);
+	for (int i = 0; i < m_iWaypointCount; i++)
+		for (int k = 0; k < m_WpLinkCount[i]; k++)
+			debugoverlay->AddLineOverlay(m_Waypoints[i] + up, m_Waypoints[m_WpLinks[i][k]] + up,
+				255, 220, 0, true, duration);
 }
 
 void SSBotsPlugin::ClearBotTrails()
@@ -1501,23 +1681,23 @@ void SSBotsPlugin::DriveBot(int client)
 		bool skipForLOS = ss_bot_waypoint_skip_los.GetInt() && hasLOS();
 
 		if (skipForLOS) {
-			// Drop any current waypoint — direct path is clear.
+			// Drop any current waypoint — direct path is clear. Re-plan as soon as LOS is lost.
 			m_iFollowingWaypoint[client] = -1;
+			m_iRepathTick[client] = 0;
 		} else {
 			int curWp = m_iFollowingWaypoint[client];
-			if (curWp >= 0 && curWp < m_iWaypointCount) {
-				Vector wp = m_Waypoints[curWp];
-				float dx = wp.x - myPos.x, dy = wp.y - myPos.y, dz = wp.z - myPos.z;
-				float d = sqrtf(dx*dx + dy*dy + dz*dz);
-				if (d < ss_bot_waypoint_reach_distance.GetFloat()) {
-					m_iFollowingWaypoint[client] = -1;
+			if (curWp >= m_iWaypointCount) curWp = -1;
+			bool reached = curWp >= 0
+				&& WpDist(m_Waypoints[curWp], myPos) < ss_bot_waypoint_reach_distance.GetFloat();
+			// Re-plan when the current node is reached or on a timer (the target moves).
+			if (reached || gpGlobals->tickcount >= m_iRepathTick[client]) {
+				curWp = Waypoints_NextOnPath(myPos, tgtPos);
+				if (curWp == -1) // no route in the graph: old greedy pick
+					curWp = Waypoints_FindBestTowardTarget(myPos, tgtPos);
+				else if (curWp == -2) // already at the goal node: go straight at the target
 					curWp = -1;
-				}
-			}
-			if (curWp < 0) {
-				// Pick best waypoint toward target — applies to both teams.
-				curWp = Waypoints_FindBestTowardTarget(myPos, tgtPos);
 				m_iFollowingWaypoint[client] = curWp;
+				m_iRepathTick[client] = gpGlobals->tickcount + ss_bot_waypoint_repath_ticks.GetInt();
 			}
 			if (curWp >= 0) {
 				moveTarget = m_Waypoints[curWp];

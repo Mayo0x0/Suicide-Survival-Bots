@@ -38,6 +38,7 @@
 
 #define MAX_SS_PLAYERS  65          // Source engine hard max
 #define MAX_WAYPOINTS   2048
+#define MAX_WP_LINKS    8           // outgoing edges per waypoint
 #define MAX_TRAIL       200         // per-bot trail ring buffer
 #define INVALID_OFFSET  (-1)
 
@@ -119,6 +120,8 @@ public: // waypoint system
 	int  Waypoints_FindNearest(const Vector &pos, float maxDist = 0.0f);
 	int  Waypoints_FindBestTowardTarget(const Vector &myPos, const Vector &targetPos);
 	Vector Waypoints_Get(int idx);
+	void Waypoints_BuildGraph();
+	int  Waypoints_NextOnPath(const Vector &myPos, const Vector &targetPos); // node, -1 no route, -2 at goal
 
 	// State (public so console-command callbacks can reach it)
 	bool    m_bIsOurBot[MAX_SS_PLAYERS];
@@ -130,6 +133,7 @@ public: // waypoint system
 	int     m_iSeekingPickupEnt[MAX_SS_PLAYERS]; // 0 = not seeking, else entindex
 	Vector  m_vSeekingPickupPos[MAX_SS_PLAYERS];
 	int     m_iFollowingWaypoint[MAX_SS_PLAYERS]; // -1 = none, else index
+	int     m_iRepathTick[MAX_SS_PLAYERS];        // tick at which the A* route is recomputed
 
 	// Per-bot target tracking (for reaction time + aim convergence).
 	int     m_iCurrentTarget[MAX_SS_PLAYERS];       // 0 = none
@@ -174,6 +178,9 @@ public: // waypoint system
 	// Waypoint storage for current map
 	Vector  m_Waypoints[MAX_WAYPOINTS];
 	int     m_iWaypointCount;
+	int     m_WpLinks[MAX_WAYPOINTS][MAX_WP_LINKS];
+	int     m_WpLinkCount[MAX_WAYPOINTS];
+	bool    m_bWpGraphDirty;                 // links rebuilt lazily after any waypoint change
 	char    m_szLoadedMap[64];
 };
 
