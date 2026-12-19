@@ -18,6 +18,14 @@ ConVar ss_bot_pack_wait_seconds("ss_bot_pack_wait_seconds", "5", 0,
 	"Team tactics: longest a Suicider waits for its pack.");
 ConVar ss_bot_survivor_group_distance("ss_bot_survivor_group_distance", "400", 0,
 	"Team tactics: an idle Survivor farther than this (u) from its nearest teammate walks over.");
+ConVar ss_bot_suicider_ambush("ss_bot_suicider_ambush", "1", 0,
+	"Suiciders their target sees from afar first sneak to a hidden spot beside or behind it, then rush (needs waypoints).");
+ConVar ss_bot_suicider_ambush_range("ss_bot_suicider_ambush_range", "500", 0,
+	"Ambush: the hidden spot lies within this range (u) of the target; closer than this the Suicider rushes.");
+ConVar ss_bot_ammo_topup_threshold("ss_bot_ammo_topup_threshold", "4", 0,
+	"Survivors with at most this many bolts pick up ammo lying within ss_bot_ammo_topup_radius on the way.");
+ConVar ss_bot_ammo_topup_radius("ss_bot_ammo_topup_radius", "400", 0,
+	"How far (u) a Survivor detours for a top-up (see ss_bot_ammo_topup_threshold). 0 = off.");
 
 //======================================================================
 // AI core: aim + movement + behavior
@@ -76,6 +84,7 @@ void SSBotsPlugin::OnTargetChanged(int client, int newTarget)
 	m_iCurrentTarget[client]      = newTarget;
 	m_iTargetAcquiredTick[client] = gpGlobals->tickcount;
 	m_iRepathTick[client]         = 0; // new goal: plan a new route now
+	m_iAmbushWp[client]           = -1;
 	// Sample a fresh aim error offset for this target (persists until target changes).
 	float err = ss_bot_aim_error_deg.GetFloat() * m_flSkillAim[client];
 	m_flAimErrorPitch[client] = RandSigned() * err;
@@ -579,6 +588,45 @@ int SSBotsPlugin::PickVantage(int client, const Vector &myPos)
 	return best;
 }
 
+// Hidden approach for a Suicider: a waypoint within ambush range of the
+// target that the target can't see, behind it preferred. -1 = none (rush).
+int SSBotsPlugin::PickAmbushWaypoint(int client, int target, const Vector &myPos, const Vector &tgtPos)
+{
+	edict_t *te = PEntityOfEntIndex(target);
+	IPlayerInfo *tpi = te ? playerinfomanager->GetPlayerInfo(te) : NULL;
+	if (!tpi || !enginetrace || m_iWaypointCount == 0) return -1;
+	if (m_bWpGraphDirty) Waypoints_BuildGraph();
+	float yaw = ViewYaw(target, tpi) * (float)M_PI / 180.0f;
+	float fx = cosf(yaw), fy = sinf(yaw);
+	float rushR = ss_bot_suicider_ambush_range.GetFloat();
+	// Cheap score for every node, keep the best K; trace and route only those.
+	const int K = 12;
+	int cand[K]; float candScore[K]; int n = 0;
+	for (int i = 0; i < m_iWaypointCount; i++) {
+		if (m_WpLinkCount[i] == 0 || m_iWpComp[i] != m_iWpMainComp) continue;
+		const Vector &w = m_Waypoints[i];
+		float dx = w.x - tgtPos.x, dy = w.y - tgtPos.y;
+		float hd = sqrtf(dx*dx + dy*dy);
+		if (hd < rushR * 0.4f || hd > rushR) continue;
+		float score = -(dx*fx + dy*fy) / hd - WpDist(w, myPos) / 2000.0f; // behind it, short detour
+		if (n == K && score <= candScore[K - 1]) continue;
+		int j = (n < K) ? n++ : K - 1;
+		while (j > 0 && candScore[j - 1] < score) { cand[j] = cand[j - 1]; candScore[j] = candScore[j - 1]; j--; }
+		cand[j] = i; candScore[j] = score;
+	}
+	CWaypointLinkFilter filter;
+	for (int k = 0; k < n; k++) {
+		Ray_t ray;
+		ray.Init(tgtPos + Vector(0, 0, 64), m_Waypoints[cand[k]] + Vector(0, 0, 48));
+		trace_t tr;
+		enginetrace->TraceRay(ray, MASK_SHOT, &filter, &tr);
+		if (tr.fraction >= 0.99f) continue; // in plain view
+		if (Waypoints_NextOnPath(myPos, m_Waypoints[cand[k]]) == -1) continue;
+		return cand[k];
+	}
+	return -1;
+}
+
 void SSBotsPlugin::DriveBot(int client)
 {
 	edict_t *e = PEntityOfEntIndex(client);
@@ -700,9 +748,10 @@ void SSBotsPlugin::DriveBot(int client)
 			edict_t *pe = PEntityOfEntIndex(seek);
 			bool gone    = !pe || pe->IsFree() || IsEntityHidden(pe);
 			bool reached = WpDist(m_vSeekingPickupPos[client], myPos) < ss_bot_ammo_pickup_range.GetFloat();
-			bool tooLong = now - m_flSeekStartTime[client] > 20.0f;
+			bool tooLong = now - m_flSeekStartTime[client] > (m_bSeekTopup[client] ? 8.0f : 20.0f); // a top-up is optional
 			// Ammo found on the way (bolts back above the threshold) ends the trip too.
-			if (gone || reached || tooLong || bolts > threshold) {
+			if (gone || reached || tooLong
+				|| bolts > (m_bSeekTopup[client] ? ss_bot_ammo_topup_threshold.GetInt() : threshold)) {
 				if (reached || tooLong) {
 					IgnorePickup(client, seek, 30.0f);
 				}
@@ -712,11 +761,15 @@ void SSBotsPlugin::DriveBot(int client)
 			}
 		}
 
-		// Low ammo but no target pickup? Search for one.
-		if (m_iSeekingPickupEnt[client] == 0 && bolts <= threshold) {
+		// Low ammo but no target pickup? Search for one. Running lowish: grab
+		// one close by (checked twice a second, the scan walks all entities).
+		bool low   = bolts <= threshold;
+		bool topup = !low && bolts <= ss_bot_ammo_topup_threshold.GetInt()
+			&& ss_bot_ammo_topup_radius.GetFloat() > 0.0f && (tick + client) % 33 == 0;
+		if (m_iSeekingPickupEnt[client] == 0 && (low || topup)) {
 			Vector pickPos;
-			int ent = FindNearestEntityByClassnamePrefix("item_ammo_",
-				myPos, ss_bot_ammo_search_radius.GetFloat(), pickPos, client);
+			int ent = FindNearestEntityByClassnamePrefix("item_ammo_", myPos,
+				low ? ss_bot_ammo_search_radius.GetFloat() : ss_bot_ammo_topup_radius.GetFloat(), pickPos, client);
 			if (ent <= 0 && bolts == 0) // empty: any pickup on the map beats none
 				ent = FindNearestEntityByClassnamePrefix("item_ammo_", myPos, 0.0f, pickPos, client);
 			if (ent > 0) {
@@ -724,8 +777,9 @@ void SSBotsPlugin::DriveBot(int client)
 				m_vSeekingPickupPos[client] = pickPos;
 				m_flSeekStartTime[client]   = now;
 				m_iRepathTick[client]       = 0;
-				Tel("{\"t\":%d,\"ev\":\"ammo_seek\",\"id\":%d,\"ent\":%d,\"bolts\":%d,\"pos\":[%.0f,%.0f,%.0f]}",
-					tick, client, ent, bolts, pickPos.x, pickPos.y, pickPos.z);
+				m_bSeekTopup[client]        = !low;
+				Tel("{\"t\":%d,\"ev\":\"ammo_seek\",\"id\":%d,\"ent\":%d,\"bolts\":%d,\"topup\":%d,\"pos\":[%.0f,%.0f,%.0f]}",
+					tick, client, ent, bolts, low ? 0 : 1, pickPos.x, pickPos.y, pickPos.z);
 			}
 		}
 
@@ -924,7 +978,9 @@ void SSBotsPlugin::DriveBot(int client)
 		// Waypoints only when the target is out of sight (or skip_los is off).
 		Vector moveTarget = tgtPos;
 		bool useWaypoint = false;
-		if (ss_bot_waypoint_skip_los.GetInt() && visible) {
+		if (team == TEAM_SUICIDERS && m_iAmbushWp[client] >= 0) {
+			// routed to the ambush spot below
+		} else if (ss_bot_waypoint_skip_los.GetInt() && visible) {
 			m_iFollowingWaypoint[client] = -1;
 			m_iRepathTick[client]        = 0; // re-plan as soon as LOS is lost
 			m_bPathGoalValid[client]     = false;
@@ -948,6 +1004,51 @@ void SSBotsPlugin::DriveBot(int client)
 			vx = mdx * speed;
 			vy = mdy * speed;
 			m_bProgressIntent[client] = visible || !perception; // heading for the real target
+
+			// Seen from afar: sneak to a spot the target can't see (behind it if
+			// possible), rush once in range, there, or when the target looks away.
+			if (ss_bot_suicider_ambush.GetInt() && !m_bDetonating[client]
+				&& ss_bot_waypoints_enabled.GetInt() && m_iWaypointCount > 0) {
+				float rushR = ss_bot_suicider_ambush_range.GetFloat();
+				int &aw = m_iAmbushWp[client];
+				bool watched = visible && InViewCone(target, tgtPI, realPos, myPos);
+				if (aw < 0 && watched && realDist > rushR * 1.2f && tick >= m_iAmbushCooldown[client]) {
+					aw = PickAmbushWaypoint(client, target, myPos, realPos);
+					m_iAmbushCooldown[client] = tick + (int)(3.0f / TickInterval()); // don't rescan every tick
+					if (aw >= 0) {
+						m_iAmbushUntil[client] = tick + (int)(10.0f / TickInterval());
+						m_iAmbushLookAway[client] = tick;
+						m_iRepathTick[client]  = 0;
+						Tel("{\"t\":%d,\"ev\":\"ambush\",\"id\":%d,\"tgt\":%d,\"wp\":%d,\"rd\":%.0f}",
+							tick, client, target, aw, realDist);
+					}
+				}
+				if (aw >= 0) {
+					if (InViewCone(target, tgtPI, realPos, myPos)) m_iAmbushLookAway[client] = tick;
+					// Looking away for 0.5s, not a view flicker (strafe, aim noise).
+					bool turned = tick - m_iAmbushLookAway[client] > (int)(0.5f / TickInterval());
+					const char *why = aw >= m_iWaypointCount ? "graph"
+						: realDist <= rushR ? "range"
+						: WpDist(m_Waypoints[aw], myPos) < ss_bot_waypoint_reach_distance.GetFloat() ? "reached"
+						: tick >= m_iAmbushUntil[client] ? "timeout"
+						: turned ? "turned" : NULL;
+					if (why) {
+						Tel("{\"t\":%d,\"ev\":\"rush\",\"id\":%d,\"tgt\":%d,\"why\":\"%s\",\"rd\":%.0f}",
+							tick, client, target, why, realDist);
+						aw = -1;
+						m_iAmbushCooldown[client] = tick + (int)(6.0f / TickInterval()); // committed
+						m_iRepathTick[client]     = 0;
+					} else {
+						moveTarget = m_Waypoints[aw];
+						NavigateToward(client, team, myPos, m_Waypoints[aw], moveTarget);
+						FlatDir(myPos, moveTarget, mdx, mdy);
+						vx = mdx * speed;
+						vy = mdy * speed;
+						useWaypoint = true; // no zigzag on the way
+						m_bProgressIntent[client] = false;
+					}
+				}
+			}
 
 			// Team tactics: far ahead of the pack -> wait for it, aim stays on the target.
 			bool packWait = false;

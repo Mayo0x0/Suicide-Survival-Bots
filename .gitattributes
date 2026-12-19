@@ -1,0 +1,9 @@
+* text=auto
+# cmd.exe needs CRLF in batch files
+*.bat text eol=crlf
+# waypoint files are read and written by the plugin as-is
+waypoints/*.txt -text
+*.dll binary
+*.smx binary
+*.zip binary
+*.png binary

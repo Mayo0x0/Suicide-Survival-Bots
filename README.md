@@ -23,11 +23,11 @@ Suicide Survival shipped no bot support and the mod's `server.dll` source was ne
 - ✅ Per-prop "curb hop" — props stuck on small lips get a one-shot vertical boost
 - ✅ A\* pathfinding over an auto-linked waypoint graph, automatic waypoint generation
 - ✅ Perception — bots must see (FOV + line of sight) or hear enemies, remember their last position and search
-- ✅ Per-bot personality (aim / reaction / speed spread), Suicider zigzag + route flanking, Survivor strafing + retreat
+- ✅ Per-bot personality (aim / reaction / speed spread), Suicider zigzag + route flanking + ambush from cover, Survivor strafing + retreat
 - ✅ Proactive jumping over knee-high obstacles
 - ✅ Bots hear gunfire, react to being hit; Survivors take up vantage points with wide sight lines
 - ✅ Team tactics (built in, off by default): Suiciders wait for their pack, idle Survivors stay together
-- ✅ Unattended test runs on a headless dedicated server (`tools/run_scenario.py`)
+- ✅ Unattended test runs on a headless dedicated server (`tools/run_scenario.py`), regression suite over all maps (`tools/regression.py`)
 
 ## Architecture
 
@@ -215,6 +215,8 @@ Run **`ss_bot_help`** in the console at any time for a complete categorized comm
 | `ss_bot_flank_variance` | 0.6 | Suiciders spread over different routes |
 | `ss_bot_suicider_zigzag` / `ss_bot_survivor_strafe_speed` | 180 / 160 | Sideways weave / dodge speed (0 = off) |
 | `ss_bot_gunfire_hearing_range` | 1500 | Bots notice a shot fired within this range (0 = off) |
+| `ss_bot_suicider_ambush` / `ss_bot_suicider_ambush_range` | 1 / 500 | A Suicider its target sees from afar first sneaks to a hidden spot beside or behind it (within the range), then rushes |
+| `ss_bot_ammo_topup_threshold` / `ss_bot_ammo_topup_radius` | 4 / 400 | Survivors with at most this many bolts grab ammo lying this close on the way |
 | `ss_bot_survivor_vantage` | 1 | Idle Survivors move to a nearby waypoint with wide sight lines (needs waypoints) |
 | `ss_bot_team_tactics` | 0 | 1 = Suiciders wait for their pack (`ss_bot_pack_lead`, `ss_bot_pack_wait_seconds`), idle Survivors stay together (`ss_bot_survivor_group_distance`) |
 
@@ -241,8 +243,18 @@ prints a per-bot table, problem hotspots and findings (blocked bots, stuck loops
 
 ```
 set SS_GAME_DIR=<folder with srcds.exe>
-python tools/run_scenario.py --map ss_outback --suiciders 3 --survivors 3 --duration 120 --set ss_bot_waypoints_enabled=1
-python tools/run_scenario.py --map ss_garden2 --set ss_bot_waypoints_enabled=1 --set ss_bot_waypoint_autogen=0 --cmd ss_waypoint_generate
+python tools/run_scenario.py --map ss_outback --suiciders 3 --survivors 3 --duration 120
+python tools/run_scenario.py --map ss_garden2 --set ss_bot_waypoint_autogen=0 --cmd ss_waypoint_generate
+```
+
+**Regression suite:** `tools/regression.py` runs that scenario (waypoints on, 3 vs 3, 90 s) on every map in `waypoints/` and prints PASS/FAIL per map: no crash, at least one detonation and 80 % of them going off, at least 2 kills, no bot stuck more than 10 times a minute, at most 20 % A* plans without a route. Takes about 16 minutes; exit code 1 if a map failed. Self-check: `python tools/test_regression.py`.
+
+**Batch waypoint generation:** `tools/generate_waypoints.py` generates waypoints for every installed map that has none (`--force`: all maps, old file kept as `.bak`; `--to-repo`: copy into `waypoints/`). The plugin already does this on the first load of such a map (`ss_bot_waypoint_autogen`); the script is for doing all maps in advance or after a generator change.
+
+```
+python tools/regression.py
+python tools/regression.py --maps ss_outback ss_greenFog --duration 120
+python tools/generate_waypoints.py --force --to-repo
 ```
 
 **Live commands:** lines written to `<mod>/addons/ss_bots_mm/cmd.txt` are executed as server console commands once per second (then the file is removed), e.g. `echo ss_bot_add suicider >> cmd.txt`. Turn off with `ss_bot_inbox 0`.
@@ -275,7 +287,7 @@ ss_bot_ai 1
 
 File: `<mod>/addons/ss_bots_mm/waypoints/<mapname>.txt`. The release ships ready-made files for ss_an_arena_dev, ss_castleyard_v2, ss_garden2, ss_gardenpanic_b1, ss_greenfield, ss_greenFog, ss_outback, ss_park_final, ss_plaza_4 and ss_superGreen (repo folder `waypoints/`); extracting it overwrites your own files of the same name.
 
-Waypoint navigation is off by default; enable it with `ss_bot_waypoints_enabled 1`.
+Waypoint navigation is on by default; turn it off with `ss_bot_waypoints_enabled 0`.
 
 **How routing works**: waypoints are linked automatically when they are at most `ss_bot_waypoint_link_distance` (default 256) apart and a player-sized box fits between them. Pushable props and players don't block a link; walls, static props and steps higher than 72 u do. A bot that can't see its target runs A\* from the waypoint nearest to it to the waypoint nearest to the target and walks the route, re-planning every `ss_bot_waypoint_repath_ticks` (default 33 ≈ 0.5 s). Bots with line-of-sight to their target skip the network entirely. If the graph has no route, the old nearest-toward-target pick is used.
 

@@ -499,6 +499,8 @@ CON_COMMAND(ss_bot_help, "Show a list of all SS Bots commands and tuning cvars")
 	Msg("  ss_bot_skill_variance <N>             Per-bot spread of aim/reaction/speed\n");
 	Msg("  ss_bot_flank_variance <N>             Suiciders spread over different routes\n");
 	Msg("  ss_bot_suicider_zigzag <N>            Sideways weave speed (0 = off)\n");
+	Msg("  ss_bot_suicider_ambush 0|1            Sneak to a hidden spot near the target before rushing\n");
+	Msg("  ss_bot_ammo_topup_threshold <N>       Grab nearby ammo at this many bolts or fewer\n");
 	Msg("  ss_bot_survivor_strafe_speed <N>      Sideways dodge speed (0 = off)\n");
 	Msg("  ss_bot_survivor_retreat 0|1           Retreat along waypoints when threatened\n");
 	Msg("  ss_bot_autojump 0|1                   Jump knee-high obstacles\n");

@@ -132,6 +132,7 @@ public: // AI-behavior helpers
 	int  FindNearestKnownEnemy(int client, int enemyTeam, float &outDist);
 	bool NavigateToward(int client, int team, const Vector &myPos, const Vector &goal, Vector &outMove);
 	int  PickRetreatWaypoint(const Vector &myPos, const Vector &threatPos);
+	int  PickAmbushWaypoint(int client, int target, const Vector &myPos, const Vector &tgtPos);
 
 public: // debug visualization + waypoint trace
 	void DebugDrawWaypoints();
@@ -203,6 +204,11 @@ public: // waypoint system
 	int     m_iVantageWp[MAX_SS_PLAYERS];       // Survivor's chosen vantage waypoint, -1 none
 	int     m_iVantageUntil[MAX_SS_PLAYERS];    // re-pick after this tick
 	int     m_iPackWaitStart[MAX_SS_PLAYERS];   // team tactics: tick a Suicider started waiting, 0 = not
+	int     m_iAmbushWp[MAX_SS_PLAYERS];        // Suicider's hidden approach waypoint, -1 = rushing
+	int     m_iAmbushUntil[MAX_SS_PLAYERS];     // give up the approach after this tick
+	int     m_iAmbushCooldown[MAX_SS_PLAYERS];  // no new approach before this tick
+	int     m_iAmbushLookAway[MAX_SS_PLAYERS];  // tick the target last looked our way during the approach
+	bool    m_bSeekTopup[MAX_SS_PLAYERS];       // current ammo trip is an opportunistic top-up
 	int     m_iDetonateTick[MAX_SS_PLAYERS];    // tick the detonation started
 	bool    m_bProgressIntent[MAX_SS_PLAYERS]; // running straight at the target (stuck progress check)
 	float   m_flMoveDirX[MAX_SS_PLAYERS];      // intended move direction (unit), for prop push

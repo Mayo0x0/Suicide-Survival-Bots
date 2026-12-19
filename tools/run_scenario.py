@@ -66,14 +66,20 @@ def main():
     args = ap.parse_args()
     if not args.game_dir:
         sys.exit("--game-dir (or env SS_GAME_DIR) is required")
+    code, _ = run(args)
+    return code
 
+
+def run(args, verbose=True):
+    """Run one scenario. Returns (exit code, analyze() result or None)."""
     srcds = os.path.join(args.game_dir, "srcds.exe")
     mod_dir = os.path.join(args.game_dir, MOD)
     console = os.path.join(mod_dir, "console.log")
     inbox = os.path.join(mod_dir, "addons", "ss_bots_mm", "cmd.txt")
     logs_dir = os.path.join(mod_dir, "addons", "ss_bots_mm", "logs")
     if not os.path.isfile(srcds):
-        sys.exit(f"srcds.exe not found in {args.game_dir}")
+        print(f"srcds.exe not found in {args.game_dir}")
+        return 1, None
     for stale in (console, inbox):
         if os.path.exists(stale):
             os.remove(stale)
@@ -91,8 +97,7 @@ def main():
             return any(text in line for line in tail(console, 400))
 
         if not wait_for(lambda: console_has("[ss_bots] level init"), 120, proc, "map load"):
-            crashed = proc.poll() is not None
-            return 2 if crashed else 1
+            return (2 if proc.poll() is not None else 1), None
         time.sleep(2)  # let ss_botpush.smx report the physics offset
 
         send(inbox, [" ".join(kv.split("=", 1)) for kv in args.set]
@@ -106,8 +111,7 @@ def main():
             return max(files, key=os.path.getmtime) if files else None
 
         if not wait_for(lambda: new_log() is not None, 30, proc, "telemetry log"):
-            crashed = proc.poll() is not None
-            return 2 if crashed else 1
+            return (2 if proc.poll() is not None else 1), None
         log = new_log()
         print(f"recording {args.duration:.0f}s -> {log}")
         end = time.time() + args.duration
@@ -129,17 +133,19 @@ def main():
         print("\n*** SERVER DIED DURING THE RUN. Last console lines:")
         print("".join(tail(console, 40)))
     plugin_lines = [l for l in tail(console, 5000) if "SS Bots" in l or "ss_bot" in l or "SSBOTS" in l]
-    if plugin_lines:
+    if plugin_lines and verbose:
         print("\nPlugin console output (last 25):")
         print("".join(plugin_lines[-25:]))
+    res = None
     if log:
         res = at.analyze(at.load(log))
-        print(at.report(res))
+        res["log"] = log
         out = args.png or os.path.splitext(log)[0] + ".png"
         at.plot(res, out)
-        print(f"\nLog: {log}\nMap image: {out}")
-    return 2 if crashed else 0
-
+        if verbose:
+            print(at.report(res))
+            print(f"\nLog: {log}\nMap image: {out}")
+    return (2 if crashed else 0), res
 
 if __name__ == "__main__":
     sys.exit(main())

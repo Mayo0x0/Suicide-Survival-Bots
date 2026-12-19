@@ -154,9 +154,9 @@ echo Writing INSTALL.txt...
 >>"%OUT_DIR%\INSTALL.txt" echo.
 >>"%OUT_DIR%\INSTALL.txt" echo Full docs: README.md ^(English^) / README.de.md ^(Deutsch^)
 
-rem ---- Create the ZIP via PowerShell -----------------------------------------
+rem ---- Create the ZIP via Windows tar (forward-slash entry paths) -----------
 echo Creating ZIP...
-powershell -NoProfile -Command "Compress-Archive -Path '%OUT_DIR%\*' -DestinationPath '%OUT_ZIP%' -Force"
+"%SystemRoot%\System32\tar.exe" -a -c -f "%OUT_ZIP%" -C "%OUT_DIR%" *
 if errorlevel 1 (
     echo *** ZIP creation failed. Output folder is at "%OUT_DIR%".
     pause

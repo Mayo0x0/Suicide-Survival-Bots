@@ -177,7 +177,7 @@ ConVar ss_bot_ammo_move_speed("ss_bot_ammo_move_speed", "320", 0,
 	"Movement speed toward an ammo pickup (u/s).");
 
 // ConVars: waypoint system
-ConVar ss_bot_waypoints_enabled("ss_bot_waypoints_enabled", "0", 0,
+ConVar ss_bot_waypoints_enabled("ss_bot_waypoints_enabled", "1", 0,
 	"Use waypoints for navigation (when target not directly reachable).");
 ConVar ss_bot_waypoint_reach_distance("ss_bot_waypoint_reach_distance", "80", 0,
 	"Distance at which a waypoint is considered reached.");
@@ -361,6 +361,11 @@ void SSBotsPlugin::ResetBotState(int i)
 	m_iVantageWp[i]          = -1;
 	m_iVantageUntil[i]       = 0;
 	m_iPackWaitStart[i]      = 0;
+	m_iAmbushWp[i]           = -1;
+	m_iAmbushUntil[i]        = 0;
+	m_iAmbushCooldown[i]     = 0;
+	m_iAmbushLookAway[i]     = 0;
+	m_bSeekTopup[i]          = false;
 	m_bProgressIntent[i]     = false;
 	m_flMoveDirX[i]          = 0.0f;
 	m_flMoveDirY[i]          = 0.0f;
