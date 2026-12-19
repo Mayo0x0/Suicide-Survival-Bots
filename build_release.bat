@@ -24,7 +24,7 @@ rem    .\ss_bots_v<VERSION>.zip     (ZIP for GitHub release upload)
 rem ============================================================================
 
 rem ---- CONFIG ----------------------------------------------------------------
-set "REL_VER=2.4.0"
+set "REL_VER=2.5.0"
 rem ----------------------------------------------------------------------------
 
 rem %~dp0 is "this script's directory" with trailing backslash. Use it as the
