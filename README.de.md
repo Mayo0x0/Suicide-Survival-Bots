@@ -81,7 +81,7 @@ suicide_survival_bots/
 │   ├── AMBuildScript
 │   └── configure.py
 ├── cfg/ss_bots_mm.cfg          ← Einstellungs-Vorlage (in git)
-├── waypoints/                  ← Flood-Fill-Waypoints für 10 Maps (in git, im Release enthalten)
+├── waypoints/                  ← Flood-Fill-Waypoints für 11 Maps (in git, im Release enthalten)
 ├── tools/                      ← Telemetrie-Analyse (Python) + Selbsttest
 ├── sourcemod_plugins/          ← SP-Plugin-Sources (in git)
 │   ├── ss_flagfix.sp
@@ -285,7 +285,9 @@ ss_waypoint_save               # auf Disk schreiben
 ss_bot_ai 1
 ```
 
-Datei: `<mod>/addons/ss_bots_mm/waypoints/<mapname>.txt`. Das Release enthält fertige Dateien für ss_an_arena_dev, ss_castleyard_v2, ss_garden2, ss_gardenpanic_b1, ss_greenfield, ss_greenFog, ss_outback, ss_park_final, ss_plaza_4 und ss_superGreen (Repo-Ordner `waypoints/`); beim Entpacken werden eigene Dateien mit gleichem Namen überschrieben.
+Datei: `<mod>/addons/ss_bots_mm/waypoints/<mapname>.txt`. Das Release enthält fertige Dateien für ss_an_arena_dev, ss_castleyard_v2, ss_garden2, ss_gardenpanic_b1, ss_greenfield, ss_greenFog, ss_outback, ss_park_final, ss_plaza_4, ss_siege_alpha_playable und ss_superGreen (Repo-Ordner `waypoints/`); beim Entpacken werden eigene Dateien mit gleichem Namen überschrieben.
+
+**Startfelder:** Ein `trigger_push`, der Spieler über eine Lücke schleudert (z. B. die Balliste auf ss_siege_alpha_playable, von GameBanana), wird zu einer Einweg-Verbindung vom Waypoint hinter dem Feld zum berechneten Landepunkt. Bots laufen auf der Mittellinie auf das Feld und halten im Flug Kurs. Die Serverkonsole meldet jedes gefundene Feld (`jump pad at ...`).
 
 Die Waypoint-Navigation ist standardmäßig an; ausschalten mit `ss_bot_waypoints_enabled 0`.
 

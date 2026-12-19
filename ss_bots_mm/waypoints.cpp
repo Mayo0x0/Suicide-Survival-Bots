@@ -13,6 +13,7 @@ void SSBotsPlugin::Waypoints_Clear()
 	m_iWaypointCount = 0;
 	m_bWpGraphDirty  = true;
 	m_iWpBlockedCount = 0;
+	m_iWpJumpCount    = 0;
 	for (int i = 0; i < MAX_SS_PLAYERS; i++)
 		m_iFollowingWaypoint[i] = -1;
 }
@@ -207,6 +208,167 @@ void SSBotsPlugin::Waypoints_RestoreLinks()
 	}
 }
 
+//----------------------------------------------------------------------
+// Jump pads: a trigger_push that throws players across a gap becomes a
+// link from the waypoint at the pad to the one where the throw lands.
+//----------------------------------------------------------------------
+
+// trigger_push keyvalues aren't readable at runtime: take them from the
+// map's entity lump (BSP header: ident, version, lump 0 offset + length).
+struct PushKV { Vector origin; bool hasOrigin; float speed; float pitch, yaw; };
+static int ReadPushTriggers(const char *mapName, PushKV *out, int max)
+{
+	char gameDir[256] = "", path[512];
+	engine->GetGameDir(gameDir, sizeof(gameDir));
+	snprintf(path, sizeof(path), "%s/maps/%s.bsp", gameDir, mapName);
+	FILE *fp = fopen(path, "rb");
+	if (!fp) return 0;
+	int hdr[4];
+	if (fread(hdr, sizeof(int), 4, fp) != 4 || memcmp(hdr, "VBSP", 4) != 0
+		|| hdr[2] <= 0 || hdr[3] <= 0 || hdr[3] > (16 << 20)) { fclose(fp); return 0; }
+	char *buf = (char *)malloc(hdr[3] + 1);
+	if (!buf) { fclose(fp); return 0; }
+	fseek(fp, hdr[2], SEEK_SET);
+	size_t got = fread(buf, 1, hdr[3], fp);
+	fclose(fp);
+	buf[got] = 0;
+	int n = 0;
+	for (char *p = buf; n < max && (p = strchr(p, '{')) != NULL; ) {
+		char *end = strchr(p, '}');
+		if (!end) break;
+		*end = 0;
+		auto val = [&](const char *key) -> const char * {
+			char pat[64];
+			snprintf(pat, sizeof(pat), "\"%s\" \"", key);
+			const char *v = strstr(p, pat);
+			return v ? v + strlen(pat) : NULL;
+		};
+		const char *v;
+		if (strstr(p, "\"classname\" \"trigger_push\"")
+			&& !((v = val("StartDisabled")) && atoi(v))) {
+			PushKV &k = out[n];
+			float roll;
+			k.speed = (v = val("speed")) ? (float)atof(v) : 0.0f;
+			k.pitch = k.yaw = 0.0f;
+			if ((v = val("pushdir"))) sscanf(v, "%f %f %f", &k.pitch, &k.yaw, &roll);
+			k.hasOrigin = (v = val("origin")) && sscanf(v, "%f %f %f", &k.origin.x, &k.origin.y, &k.origin.z) == 3;
+			if (k.speed > 0.0f) n++;
+		}
+		p = end + 1;
+	}
+	free(buf);
+	return n;
+}
+
+int SSBotsPlugin::Waypoints_AddJumpLinks()
+{
+	m_iWpJumpCount = 0;
+	if (!m_szLoadedMap[0] || m_iWaypointCount == 0 || !enginetrace) return 0;
+	static PushKV kv[16];
+	int nkv = ReadPushTriggers(m_szLoadedMap, kv, 16);
+	if (nkv == 0) return 0;
+	ConVar *gv = icvar ? icvar->FindVar("sv_gravity") : NULL;
+	float grav = gv ? gv->GetFloat() : 600.0f;
+	int added = 0;
+	for (int i = gpGlobals->maxClients + 1; i < gpGlobals->maxEntities && m_iWpJumpCount < 16; i++) {
+		edict_t *e = PEntityOfEntIndex(i);
+		if (!e || e->IsFree() || !e->GetClassName() || strcmp(e->GetClassName(), "trigger_push") || !e->GetCollideable())
+			continue;
+		Vector mins, maxs;
+		e->GetCollideable()->WorldSpaceSurroundingBounds(&mins, &maxs);
+		const PushKV *k = NULL; // the lump entry whose origin lies in this box, or the only one
+		for (int j = 0; j < nkv && !k; j++)
+			if (kv[j].hasOrigin && kv[j].origin.x >= mins.x - 1 && kv[j].origin.x <= maxs.x + 1
+				&& kv[j].origin.y >= mins.y - 1 && kv[j].origin.y <= maxs.y + 1
+				&& kv[j].origin.z >= mins.z - 1 && kv[j].origin.z <= maxs.z + 1)
+				k = &kv[j];
+		if (!k && nkv == 1) k = &kv[0];
+		if (!k) continue;
+		// Floor in the middle of the trigger (it may sit on a ramp inside the box).
+		CWaypointLinkFilter filter;
+		Vector pad((mins.x + maxs.x) * 0.5f, (mins.y + maxs.y) * 0.5f, mins.z);
+		{
+			Ray_t down;
+			down.Init(Vector(pad.x, pad.y, maxs.z), Vector(pad.x, pad.y, mins.z - 64.0f));
+			trace_t tr;
+			enginetrace->TraceRay(down, MASK_PLAYERSOLID, &filter, &tr);
+			if (!tr.startsolid && tr.fraction < 1.0f) pad = tr.endpos;
+		}
+		// Pads often sit in a chute: walk in from behind, on its center line.
+		// Entry = 48u behind the box against the push direction, on the floor.
+		float pr = k->pitch * (float)M_PI / 180.0f, yr = k->yaw * (float)M_PI / 180.0f;
+		float fx = cosf(yr), fy = sinf(yr);
+		float half = fabsf(fx) * (maxs.x - mins.x) * 0.5f + fabsf(fy) * (maxs.y - mins.y) * 0.5f;
+		Vector entry(pad.x - fx * (half + 48.0f), pad.y - fy * (half + 48.0f), pad.z);
+		{
+			Ray_t down;
+			down.Init(Vector(entry.x, entry.y, maxs.z), Vector(entry.x, entry.y, mins.z - 256.0f));
+			trace_t tr;
+			enginetrace->TraceRay(down, MASK_PLAYERSOLID, &filter, &tr);
+			if (!tr.startsolid && tr.fraction < 1.0f) entry = tr.endpos;
+		}
+		int from = -1;
+		float bestD = 400.0f;
+		for (int w = 0; w < m_iWaypointCount; w++) {
+			float d = WpDist(m_Waypoints[w], entry);
+			if (d < bestD && WaypointLinkClear(m_Waypoints[w], entry)) { bestD = d; from = w; }
+		}
+		if (from < 0) {
+			META_LOG(g_PLAPI, "[ss_bots] jump pad at (%.0f,%.0f,%.0f): no waypoint reaches its entry (%.0f,%.0f,%.0f)",
+				pad.x, pad.y, pad.z, entry.x, entry.y, entry.z);
+			continue;
+		}
+
+		// Throw a player hull from the pad (pitch < 0 is up) until it lands on a floor.
+		Vector vel(cosf(pr) * cosf(yr), cosf(pr) * sinf(yr), -sinf(pr));
+		vel *= k->speed;
+		Vector pos = pad + Vector(0, 0, 2), land;
+		bool landed = false;
+		for (int s = 0; s < 200 && !landed; s++) { // 10 s in 0.05 s steps
+			Vector next = pos + vel * 0.05f;
+			vel.z -= grav * 0.05f;
+			Ray_t ray;
+			ray.Init(pos, next, Vector(-16, -16, 0), Vector(16, 16, 72));
+			trace_t tr;
+			enginetrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &tr);
+			if (tr.startsolid || tr.fraction >= 1.0f) { pos = next; continue; }
+			pos = tr.endpos;
+			if (tr.plane.normal.z > 0.7f) { land = tr.endpos; landed = true; }
+			else { vel.x = vel.y = 0.0f; } // hit a wall: drops down along it
+		}
+		int to = landed ? Waypoints_FindNearest(land, 300.0f) : -1;
+		META_LOG(g_PLAPI, "[ss_bots] jump pad at (%.0f,%.0f,%.0f): %s (wp %d -> %d)", pad.x, pad.y, pad.z,
+			landed ? "lands" : "no landing found", from, to);
+		if (to < 0 || to == from) continue;
+		if (!HasLink(m_WpLinks[from], m_WpLinkCount[from], to)) {
+			if (m_WpLinkCount[from] >= MAX_WP_LINKS) m_WpLinkCount[from]--; // drop the farthest neighbor
+			m_WpLinks[from][m_WpLinkCount[from]++] = to;
+			added++;
+		}
+		JumpLink &jl = m_WpJump[m_iWpJumpCount++];
+		jl.from = from; jl.to = to; jl.pad = pad; jl.entry = entry;
+	}
+	return added;
+}
+
+// Does the route from myPos to goal use a jump pad? Then walking straight
+// at a target in sight would go over the edge. Re-checked twice a second.
+bool SSBotsPlugin::RouteNeedsJump(int client, const Vector &myPos, const Vector &goal)
+{
+	if (m_iWpJumpCount == 0) return false;
+	int tick = gpGlobals->tickcount;
+	if (tick - m_iRouteJumpTick[client] < 33 && tick >= m_iRouteJumpTick[client]) return m_bRouteJump[client];
+	m_iRouteJumpTick[client] = tick;
+	static int path[MAX_WAYPOINTS];
+	int len = 0;
+	Waypoints_NextOnPath(myPos, goal, 0, 0.0f, path, &len);
+	bool jump = false;
+	for (int k = 1; k < len && !jump; k++)
+		for (int j = 0; j < m_iWpJumpCount; j++)
+			if (m_WpJump[j].from == path[k - 1] && m_WpJump[j].to == path[k]) jump = true;
+	return m_bRouteJump[client] = jump;
+}
+
 void SSBotsPlugin::Waypoints_BuildGraph()
 {
 	m_bWpGraphDirty = false;
@@ -246,6 +408,7 @@ void SSBotsPlugin::Waypoints_BuildGraph()
 			}
 		}
 	}
+	edges += Waypoints_AddJumpLinks();
 	// Connected parts (union-find, links taken both ways). A stray island next
 	// to a spawn would otherwise be "nearest" and make every route fail.
 	auto root = [&](int x) { while (m_iWpComp[x] != x) x = m_iWpComp[x] = m_iWpComp[m_iWpComp[x]]; return x; };
@@ -624,6 +787,19 @@ bool SSBotsPlugin::NavigateToward(int client, int team, const Vector &myPos, con
 	m_vPathGoal[client]      = goal;
 	m_bPathGoalValid[client] = true;
 
+	// Thrown by a jump pad: keep heading for the landing. Re-planning in the
+	// air picks a node back where we came from, and air control turns us round.
+	if (gpGlobals->tickcount < m_iFlyUntil[client]) {
+		int t = m_iFlyTo[client];
+		if (t >= 0 && t < m_iWaypointCount && WpDist(m_Waypoints[t], myPos) > 250.0f) {
+			m_iFollowingWaypoint[client] = t;
+			outMove = m_Waypoints[t];
+			return true;
+		}
+		m_iFlyUntil[client]  = 0;
+		m_iRepathTick[client] = 0;
+	}
+
 	int curWp = m_iFollowingWaypoint[client];
 	if (curWp >= m_iWaypointCount) curWp = -1;
 	bool reached = curWp >= 0
@@ -647,6 +823,22 @@ bool SSBotsPlugin::NavigateToward(int client, int team, const Vector &myPos, con
 	}
 	if (curWp < 0) return false;
 	outMove = m_Waypoints[curWp];
+	// Next hop is a throw: to the entry behind the pad, then straight onto it.
+	for (int j = 0; j < m_iWpJumpCount; j++) {
+		const JumpLink &jl = m_WpJump[j];
+		if (jl.to != curWp || WpDist(jl.pad, myPos) > 600.0f) continue;
+		float ax = jl.pad.x - jl.entry.x, ay = jl.pad.y - jl.entry.y;   // entry -> pad
+		float bx = myPos.x - jl.entry.x, by = myPos.y - jl.entry.y;     // entry -> bot
+		float al = sqrtf(ax*ax + ay*ay);
+		float along = al > 1.0f ? (bx*ax + by*ay) / al : 0.0f;
+		float off = al > 1.0f ? fabsf(bx*ay - by*ax) / al : 0.0f;       // distance from the center line
+		outMove = (along > -8.0f && off < 12.0f) ? jl.pad : jl.entry;
+		if (along > 48.0f && off < 40.0f) { // inside the pad: the throw starts
+			m_iFlyTo[client]    = jl.to;
+			m_iFlyUntil[client] = gpGlobals->tickcount + (int)(5.0f / TickInterval());
+			Tel("{\"t\":%d,\"ev\":\"launch\",\"id\":%d,\"to\":%d}", gpGlobals->tickcount, client, jl.to);
+		}
+	}
 	return true;
 }
 

@@ -81,7 +81,7 @@ suicide_survival_bots/
 │   ├── AMBuildScript
 │   └── configure.py
 ├── cfg/ss_bots_mm.cfg          ← settings template (in git)
-├── waypoints/                  ← flood-fill waypoints for 10 maps (in git, shipped in the release)
+├── waypoints/                  ← flood-fill waypoints for 11 maps (in git, shipped in the release)
 ├── tools/                      ← telemetry analyzer (Python) + self-check
 ├── sourcemod_plugins/          ← SP plugin sources (in git)
 │   ├── ss_flagfix.sp
@@ -285,7 +285,9 @@ ss_waypoint_save               # write to disk
 ss_bot_ai 1
 ```
 
-File: `<mod>/addons/ss_bots_mm/waypoints/<mapname>.txt`. The release ships ready-made files for ss_an_arena_dev, ss_castleyard_v2, ss_garden2, ss_gardenpanic_b1, ss_greenfield, ss_greenFog, ss_outback, ss_park_final, ss_plaza_4 and ss_superGreen (repo folder `waypoints/`); extracting it overwrites your own files of the same name.
+File: `<mod>/addons/ss_bots_mm/waypoints/<mapname>.txt`. The release ships ready-made files for ss_an_arena_dev, ss_castleyard_v2, ss_garden2, ss_gardenpanic_b1, ss_greenfield, ss_greenFog, ss_outback, ss_park_final, ss_plaza_4, ss_siege_alpha_playable and ss_superGreen (repo folder `waypoints/`); extracting it overwrites your own files of the same name.
+
+**Jump pads:** a `trigger_push` that throws players across a gap (e.g. the ballista on ss_siege_alpha_playable, from GameBanana) becomes a one-way link from the waypoint behind the pad to the predicted landing spot. Bots walk onto the pad on its center line and hold course while in the air. The server console logs each pad found (`jump pad at ...`).
 
 Waypoint navigation is on by default; turn it off with `ss_bot_waypoints_enabled 0`.
 

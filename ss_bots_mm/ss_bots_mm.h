@@ -158,6 +158,8 @@ public: // waypoint system
 	int  Waypoints_Generate(float spacing); // flood-fill from spawn points; returns waypoints added
 	void Waypoints_BlockLink(int from, int to, float seconds); // a link bots got stuck on
 	void Waypoints_RestoreLinks();                             // give expired blocks back
+	int  Waypoints_AddJumpLinks();                             // links across trigger_push jump pads
+	bool RouteNeedsJump(int client, const Vector &myPos, const Vector &goal); // cached per bot
 
 	// State (public so console-command callbacks can reach it)
 	bool    m_bIsOurBot[MAX_SS_PLAYERS];
@@ -304,7 +306,14 @@ public: // waypoint system
 	int     m_iWpMainComp;
 	struct BlockedLink { int from, to, until; };
 	BlockedLink m_WpBlocked[32];
-	int     m_iWpBlockedCount;                   // root of the largest part; routes start and end there
+	int     m_iWpBlockedCount;
+	struct JumpLink { int from, to; Vector pad, entry; }; // pad: trigger_push floor center; entry: walk-in point behind it
+	JumpLink m_WpJump[16];
+	int     m_iWpJumpCount;
+	int     m_iFlyTo[MAX_SS_PLAYERS];                  // landing waypoint while thrown by a jump pad
+	int     m_iFlyUntil[MAX_SS_PLAYERS];               // ...until this tick (or landed)
+	int     m_iRouteJumpTick[MAX_SS_PLAYERS];          // RouteNeedsJump cache
+	bool    m_bRouteJump[MAX_SS_PLAYERS];                   // root of the largest part; routes start and end there
 	bool    m_bWpGraphDirty;                 // links rebuilt lazily after any waypoint change
 	float   m_flWpVantage[MAX_WAYPOINTS];    // sight-line score 0..1, -1 = not computed yet
 	int     m_iVantageNext;                  // next waypoint to score

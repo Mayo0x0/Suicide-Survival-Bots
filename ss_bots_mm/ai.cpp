@@ -190,8 +190,8 @@ bool SSBotsPlugin::HandleStuck(int client, CBotCmd &cmd)
 	Vector cur = pi->GetAbsOrigin();
 	float dx = cur.x - m_vLastPos[client].x;
 	float dy = cur.y - m_vLastPos[client].y;
-	float dz = cur.z - m_vLastPos[client].z;
-	float moved = sqrtf(dx*dx + dy*dy + dz*dz);
+	// Horizontal only: hopping on the spot against a post isn't progress.
+	float moved = sqrtf(dx*dx + dy*dy);
 
 	// Progress-to-target check catches wedged-between-bushes situations where
 	// the bot wobbles (position changes a bit) but can't actually advance.
@@ -1022,7 +1022,7 @@ void SSBotsPlugin::DriveBot(int client)
 		bool useWaypoint = false;
 		if (team == TEAM_SUICIDERS && m_iAmbushWp[client] >= 0) {
 			// routed to the ambush spot below
-		} else if (ss_bot_waypoint_skip_los.GetInt() && visible) {
+		} else if (ss_bot_waypoint_skip_los.GetInt() && visible && !RouteNeedsJump(client, myPos, tgtPos)) {
 			m_iFollowingWaypoint[client] = -1;
 			m_iRepathTick[client]        = 0; // re-plan as soon as LOS is lost
 			m_bPathGoalValid[client]     = false;
