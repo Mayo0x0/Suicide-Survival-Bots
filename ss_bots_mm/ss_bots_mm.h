@@ -133,6 +133,7 @@ public: // AI-behavior helpers
 	bool NavigateToward(int client, int team, const Vector &myPos, const Vector &goal, Vector &outMove);
 	int  PickRetreatWaypoint(const Vector &myPos, const Vector &threatPos);
 	int  PickAmbushWaypoint(int client, int target, const Vector &myPos, const Vector &tgtPos);
+	int  PickFlankWaypoint(const Vector &myPos, const Vector &tgtPos, float angle, float radius);
 
 public: // debug visualization + waypoint trace
 	void DebugDrawWaypoints();
@@ -217,6 +218,11 @@ public: // waypoint system
 	int     m_iAmbushUntil[MAX_SS_PLAYERS];     // give up the approach after this tick
 	int     m_iAmbushCooldown[MAX_SS_PLAYERS];  // no new approach before this tick
 	int     m_iAmbushLookAway[MAX_SS_PLAYERS];  // tick the target last looked our way during the approach
+	int     m_iPincerWp[MAX_SS_PLAYERS];        // Suicider's flank waypoint in a pincer attack, -1 none
+	int     m_iPincerUntil[MAX_SS_PLAYERS];     // pincer: rush anyway after this tick, 0 = not in a pincer
+	int     m_iPincerCooldown[MAX_SS_PLAYERS];  // no new pincer before this tick
+	bool    m_bPincerReady[MAX_SS_PLAYERS];     // in position, waiting for the others
+	int     m_iPincerGo[MAX_SS_PLAYERS];        // per target: tick its attackers were told to rush
 	bool    m_bSeekTopup[MAX_SS_PLAYERS];       // current ammo trip is an opportunistic top-up
 	int     m_iDetonateTick[MAX_SS_PLAYERS];    // tick the detonation started
 	bool    m_bProgressIntent[MAX_SS_PLAYERS]; // running straight at the target (stuck progress check)

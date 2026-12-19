@@ -374,6 +374,11 @@ void SSBotsPlugin::ResetBotState(int i)
 	m_iAmbushUntil[i]        = 0;
 	m_iAmbushCooldown[i]     = 0;
 	m_iAmbushLookAway[i]     = 0;
+	m_iPincerWp[i]           = -1;
+	m_iPincerUntil[i]        = 0;
+	m_iPincerCooldown[i]     = 0;
+	m_bPincerReady[i]        = false;
+	m_iPincerGo[i]           = 0;
 	m_bSeekTopup[i]          = false;
 	m_bProgressIntent[i]     = false;
 	m_flMoveDirX[i]          = 0.0f;

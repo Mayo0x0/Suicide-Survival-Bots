@@ -500,6 +500,8 @@ CON_COMMAND(ss_bot_help, "Show a list of all SS Bots commands and tuning cvars")
 	Msg("  ss_bot_flank_variance <N>             Suiciders spread over different routes\n");
 	Msg("  ss_bot_suicider_zigzag <N>            Sideways weave speed (0 = off)\n");
 	Msg("  ss_bot_suicider_ambush 0|1            Sneak to a hidden spot near the target before rushing\n");
+	Msg("  ss_bot_suicider_pincer 0|1            Suiciders sharing a target surround it and rush together\n");
+	Msg("  ss_bot_footstep_hearing_range <N>     Hear sprinting enemies within N units (0 = off)\n");
 	Msg("  ss_bot_ammo_topup_threshold <N>       Grab nearby ammo at this many bolts or fewer\n");
 	Msg("  ss_bot_survivor_strafe_speed <N>      Sideways dodge speed (0 = off)\n");
 	Msg("  ss_bot_survivor_retreat 0|1           Retreat along waypoints when threatened\n");

@@ -23,7 +23,7 @@ Suicide Survival shipped no bot support and the mod's `server.dll` source was ne
 - ✅ Per-prop "curb hop" — props stuck on small lips get a one-shot vertical boost
 - ✅ A\* pathfinding over an auto-linked waypoint graph, automatic waypoint generation
 - ✅ Perception — bots must see (FOV + line of sight) or hear enemies, remember their last position and search
-- ✅ Per-bot personality (aim / reaction / speed spread), Suicider zigzag + route flanking + ambush from cover, Survivor strafing + retreat
+- ✅ Per-bot personality (aim / reaction / speed spread), Suicider zigzag + route flanking + ambush from cover + pincer attacks (opt-in), footstep hearing, Survivor strafing + retreat
 - ✅ Proactive jumping over knee-high obstacles
 - ✅ Bots hear gunfire, react to being hit; Survivors take up vantage points with wide sight lines
 - ✅ Team tactics (built in, off by default): Suiciders wait for their pack, idle Survivors stay together
@@ -216,6 +216,8 @@ Run **`ss_bot_help`** in the console at any time for a complete categorized comm
 | `ss_bot_suicider_zigzag` / `ss_bot_survivor_strafe_speed` | 180 / 160 | Sideways weave / dodge speed (0 = off) |
 | `ss_bot_gunfire_hearing_range` | 1500 | Bots notice a shot fired within this range (0 = off) |
 | `ss_bot_suicider_ambush` / `ss_bot_suicider_ambush_range` | 1 / 500 | A Suicider its target sees from afar first sneaks to a hidden spot beside or behind it (within the range), then rushes |
+| `ss_bot_suicider_pincer` / `ss_bot_pincer_radius` / `ss_bot_pincer_wait_seconds` | 0 / 450 / 8 | Off by default (in tests not yet better than without). Suiciders sharing a target spread around it at this distance, wait until all are in position (at most this long), then rush together |
+| `ss_bot_footstep_hearing_range` | 800 | Bots hear a sprinting enemy within this range, wherever they look (0 = off). Suiciders don't sprint while sneaking up |
 | `ss_bot_ammo_topup_threshold` / `ss_bot_ammo_topup_radius` | 4 / 400 | Survivors with at most this many bolts grab ammo lying this close on the way |
 | `ss_bot_survivor_vantage` | 1 | Idle Survivors move to a nearby waypoint with wide sight lines (needs waypoints) |
 | `ss_bot_team_tactics` | 0 | 1 = Suiciders wait for their pack (`ss_bot_pack_lead`, `ss_bot_pack_wait_seconds`), idle Survivors stay together (`ss_bot_survivor_group_distance`) |

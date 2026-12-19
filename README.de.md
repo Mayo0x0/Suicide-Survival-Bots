@@ -23,7 +23,7 @@ Suicide Survival kam ohne Bot-Support, und der Quellcode der `server.dll` ist ni
 - ✅ Pro-Prop „Curb-Hop" — auf Bordsteinen festgeklemmte Props bekommen einen einmaligen Vertikal-Schubs
 - ✅ A\*-Pfadfindung über einen automatisch verknüpften Waypoint-Graphen, automatische Waypoint-Erzeugung
 - ✅ Wahrnehmung — Bots müssen Gegner sehen (Sichtfeld + Sichtlinie) oder hören, merken sich die letzte Position und suchen
-- ✅ Bot-Persönlichkeit (Streuung von Zielen / Reaktion / Tempo), Suicider-Zickzack + Flankieren + Hinterhalt aus der Deckung, Survivor-Ausweichen + Rückzug
+- ✅ Bot-Persönlichkeit (Streuung von Zielen / Reaktion / Tempo), Suicider-Zickzack + Flankieren + Hinterhalt aus der Deckung + Zangenangriff (optional), Laufgeräusche hören, Survivor-Ausweichen + Rückzug
 - ✅ Gezieltes Springen über kniehohe Hindernisse
 - ✅ Bots hören Schüsse, reagieren auf Treffer; Survivor beziehen Aussichtspunkte mit weitem Schussfeld
 - ✅ Teamtaktik (eingebaut, standardmäßig aus): Suicider warten auf ihr Rudel, untätige Survivor bleiben zusammen
@@ -216,6 +216,8 @@ Nach dem Map-Load zeigt `meta list`:
 | `ss_bot_suicider_zigzag` / `ss_bot_survivor_strafe_speed` | 180 / 160 | Seitliches Zickzack / Ausweichen (0 = aus) |
 | `ss_bot_gunfire_hearing_range` | 1500 | Bots bemerken Schüsse in diesem Umkreis (0 = aus) |
 | `ss_bot_suicider_ambush` / `ss_bot_suicider_ambush_range` | 1 / 500 | Ein Suicider, den sein Ziel von weitem sieht, schleicht erst zu einer verdeckten Stelle neben oder hinter dem Ziel (innerhalb der Reichweite) und stürmt dann |
+| `ss_bot_suicider_pincer` / `ss_bot_pincer_radius` / `ss_bot_pincer_wait_seconds` | 0 / 450 / 8 | Standardmäßig aus (in Tests noch nicht besser als ohne). Suicider mit demselben Ziel verteilen sich in diesem Abstand um es herum, warten bis alle in Position sind (höchstens so lange) und stürmen dann gemeinsam |
+| `ss_bot_footstep_hearing_range` | 800 | Bots hören einen sprintenden Gegner in diesem Umkreis, egal wohin sie schauen (0 = aus). Suicider sprinten nicht, während sie sich anschleichen |
 | `ss_bot_ammo_topup_threshold` / `ss_bot_ammo_topup_radius` | 4 / 400 | Survivor mit höchstens so vielen Bolts nehmen Munition in dieser Nähe im Vorbeigehen mit |
 | `ss_bot_survivor_vantage` | 1 | Untätige Survivor gehen zu einem nahen Waypoint mit weitem Schussfeld (braucht Waypoints) |
 | `ss_bot_team_tactics` | 0 | 1 = Suicider warten auf ihr Rudel (`ss_bot_pack_lead`, `ss_bot_pack_wait_seconds`), untätige Survivor bleiben zusammen (`ss_bot_survivor_group_distance`) |

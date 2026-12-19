@@ -26,6 +26,14 @@ ConVar ss_bot_ammo_topup_threshold("ss_bot_ammo_topup_threshold", "4", 0,
 	"Survivors with at most this many bolts pick up ammo lying within ss_bot_ammo_topup_radius on the way.");
 ConVar ss_bot_ammo_topup_radius("ss_bot_ammo_topup_radius", "400", 0,
 	"How far (u) a Survivor detours for a top-up (see ss_bot_ammo_topup_threshold). 0 = off.");
+ConVar ss_bot_suicider_pincer("ss_bot_suicider_pincer", "0", 0,
+	"Suiciders sharing a target spread around it, wait until all are in position, then rush together (needs waypoints).");
+ConVar ss_bot_pincer_radius("ss_bot_pincer_radius", "450", 0,
+	"Pincer: distance (u) from the target at which the attackers take position.");
+ConVar ss_bot_pincer_wait_seconds("ss_bot_pincer_wait_seconds", "8", 0,
+	"Pincer: longest the attackers take to get into position before they rush anyway.");
+ConVar ss_bot_footstep_hearing_range("ss_bot_footstep_hearing_range", "800", 0,
+	"Bots hear a sprinting enemy within this range (u), wherever they look. 0 = off.");
 
 //======================================================================
 // AI core: aim + movement + behavior
@@ -85,6 +93,9 @@ void SSBotsPlugin::OnTargetChanged(int client, int newTarget)
 	m_iTargetAcquiredTick[client] = gpGlobals->tickcount;
 	m_iRepathTick[client]         = 0; // new goal: plan a new route now
 	m_iAmbushWp[client]           = -1;
+	m_iPincerWp[client]           = -1;
+	m_iPincerUntil[client]        = 0;
+	m_bPincerReady[client]        = false;
 	// Sample a fresh aim error offset for this target (persists until target changes).
 	float err = ss_bot_aim_error_deg.GetFloat() * m_flSkillAim[client];
 	m_flAimErrorPitch[client] = RandSigned() * err;
@@ -386,6 +397,16 @@ bool InViewCone(int client, IPlayerInfo *pi, const Vector &myPos, const Vector &
 	return (dx * cosf(yaw) + dy * sinf(yaw)) / hd >= cosHalfFov;
 }
 
+// Horizontal speed (u/s) from m_vecVelocity; 0 if the offsets are unknown.
+static float PlayerSpeed2D(edict_t *e)
+{
+	int ox = g_SSBotsPlugin.m_iVelXOffset, oy = g_SSBotsPlugin.m_iVelYOffset;
+	CBaseEntity *ent = (e && e->GetUnknown()) ? e->GetUnknown()->GetBaseEntity() : NULL;
+	if (!ent || ox == INVALID_OFFSET || oy == INVALID_OFFSET) return 0.0f;
+	float vx = *(float *)((char *)ent + ox), vy = *(float *)((char *)ent + oy);
+	return sqrtf(vx*vx + vy*vy);
+}
+
 // Move along world-space velocity (vx, vy) while the view (aim) stays where
 // it is: project onto the view's forward and right axes.
 static void SetMoveVec(CBotCmd &cmd, float vx, float vy)
@@ -445,6 +466,7 @@ void SSBotsPlugin::UpdatePerception(int client, int enemyTeam)
 	Vector myPos = mpi->GetAbsOrigin();
 	float hear = ss_bot_hearing_range.GetFloat();
 	float vision = ss_bot_vision_range.GetFloat();
+	float steps = ss_bot_footstep_hearing_range.GetFloat();
 
 	for (int i = 1; i < MAX_SS_PLAYERS && i <= gpGlobals->maxClients; i++) {
 		if (i == client) continue;
@@ -455,6 +477,8 @@ void SSBotsPlugin::UpdatePerception(int client, int enemyTeam)
 		Vector p = pi->GetAbsOrigin();
 		float d = WpDist(p, myPos);
 		bool sensed = d <= hear;
+		// Sprinting is loud: running speed is 190, sprint 320.
+		if (!sensed && d <= steps && PlayerSpeed2D(e) > 250.0f) sensed = true;
 		if (!sensed && d <= vision)
 			sensed = InViewCone(client, mpi, myPos, p) && HasLineOfSight(client, i);
 		if (sensed) {
@@ -667,6 +691,28 @@ int SSBotsPlugin::PickAmbushWaypoint(int client, int target, const Vector &myPos
 	return -1;
 }
 
+// Reachable waypoint about `radius` from the target in direction `angle` (rad).
+int SSBotsPlugin::PickFlankWaypoint(const Vector &myPos, const Vector &tgtPos, float angle, float radius)
+{
+	if (m_iWaypointCount == 0) return -1;
+	if (m_bWpGraphDirty) Waypoints_BuildGraph();
+	float fx = cosf(angle), fy = sinf(angle);
+	int best = -1;
+	float bestScore = 1.0e18f;
+	for (int i = 0; i < m_iWaypointCount; i++) {
+		if (m_WpLinkCount[i] == 0 || m_iWpComp[i] != m_iWpMainComp) continue;
+		const Vector &w = m_Waypoints[i];
+		float dx = w.x - tgtPos.x, dy = w.y - tgtPos.y;
+		float hd = sqrtf(dx*dx + dy*dy);
+		if (hd < radius * 0.6f || hd > radius * 1.4f || fabsf(w.z - tgtPos.z) > 200.0f) continue;
+		if ((dx*fx + dy*fy) / hd < 0.7f) continue; // within ~45 deg of the wanted side
+		float score = fabsf(hd - radius) - 200.0f * (dx*fx + dy*fy) / hd;
+		if (score < bestScore) { bestScore = score; best = i; }
+	}
+	if (best >= 0 && Waypoints_NextOnPath(myPos, m_Waypoints[best]) == -1) best = -1;
+	return best;
+}
+
 void SSBotsPlugin::DriveBot(int client)
 {
 	edict_t *e = PEntityOfEntIndex(client);
@@ -770,6 +816,10 @@ void SSBotsPlugin::DriveBot(int client)
 			}
 		}
 	}
+
+	// A pincer needs everyone on the same target: keep it while it is still known.
+	if (m_iPincerUntil[client] && target != m_iCurrentTarget[client] && targetable(m_iCurrentTarget[client]))
+		target = m_iCurrentTarget[client];
 
 	if (target != m_iCurrentTarget[client])
 		OnTargetChanged(client, target);
@@ -1047,9 +1097,94 @@ void SSBotsPlugin::DriveBot(int client)
 			vy = mdy * speed;
 			m_bProgressIntent[client] = visible || !perception; // heading for the real target
 
+			// Pincer: Suiciders sharing a target spread around it (the first one
+			// keeps its side, the others take the rest), wait until all are in
+			// position, then rush together.
+			bool pincerHold = false, sneak = false;
+			if (ss_bot_suicider_pincer.GetInt() && !m_bDetonating[client]
+				&& ss_bot_waypoints_enabled.GetInt() && m_iWaypointCount > 0) {
+				int att[MAX_SS_PLAYERS], k = 0, rank = 0;
+				for (int m = 1; m < MAX_SS_PLAYERS && m <= gpGlobals->maxClients; m++) {
+					if (!m_bIsOurBot[m] || m_iCurrentTarget[m] != target) continue;
+					if (m != client) {
+						edict_t *me = PEntityOfEntIndex(m);
+						IPlayerInfo *mpi = (me && !me->IsFree()) ? playerinfomanager->GetPlayerInfo(me) : NULL;
+						if (!mpi || PlayerDead(mpi) || mpi->GetTeamIndex() != TEAM_SUICIDERS || m_bDetonating[m]) continue;
+					} else rank = k;
+					att[k++] = m;
+				}
+				float R = ss_bot_pincer_radius.GetFloat();
+				int &pw = m_iPincerWp[client];
+				bool go = m_iPincerGo[target] && tick - m_iPincerGo[target] < (int)(2.0f / TickInterval());
+				bool leave = false;
+				if (k >= 2 && !go && !m_iPincerUntil[client] && tick >= m_iPincerCooldown[client]
+					&& realDist > R * 1.3f) {
+					m_iPincerUntil[client] = tick + (int)(ss_bot_pincer_wait_seconds.GetFloat() / TickInterval());
+					m_bPincerReady[client] = false;
+					m_iAmbushWp[client]    = -1;
+					pw = -1;
+					if (rank > 0) {
+						edict_t *le = PEntityOfEntIndex(att[0]);
+						Vector lp = playerinfomanager->GetPlayerInfo(le)->GetAbsOrigin();
+						float a = atan2f(lp.y - realPos.y, lp.x - realPos.x) + rank * 2.0f * (float)M_PI / k;
+						pw = PickFlankWaypoint(myPos, realPos, a, R);
+						if (pw < 0) { m_iPincerUntil[client] = 0; m_iPincerCooldown[client] = tick + (int)(3.0f / TickInterval()); }
+					}
+					if (m_iPincerUntil[client]) {
+						m_iRepathTick[client] = 0;
+						Tel("{\"t\":%d,\"ev\":\"pincer\",\"id\":%d,\"tgt\":%d,\"rank\":%d,\"n\":%d,\"wp\":%d,\"rd\":%.0f}",
+							tick, client, target, rank, k, pw, realDist);
+					}
+				} else if (m_iPincerUntil[client] && (k < 2 || go)) leave = true;
+				if (m_iPincerUntil[client] && !leave) {
+					bool ready = rank == 0 ? realDist <= R * 1.15f
+						: pw >= 0 && pw < m_iWaypointCount
+						  && WpDist(m_Waypoints[pw], myPos) < ss_bot_waypoint_reach_distance.GetFloat() * 1.5f;
+					m_bPincerReady[client] = ready;
+					bool all = ready;
+					for (int j = 0; j < k && all; j++)
+						if (att[j] != client && m_iPincerUntil[att[j]] && !m_bPincerReady[att[j]]) all = false;
+					const char *why = all ? "ready"
+						: tick >= m_iPincerUntil[client] ? "timeout"
+						: realDist < R * 0.5f ? "close"
+						: (rank > 0 && pw >= m_iWaypointCount) ? "graph" : NULL;
+					if (why) {
+						m_iPincerGo[target] = tick;
+						Tel("{\"t\":%d,\"ev\":\"pincer_go\",\"id\":%d,\"tgt\":%d,\"why\":\"%s\",\"n\":%d}",
+							tick, client, target, why, k);
+						leave = true;
+					} else {
+						sneak = true;
+						// Standing still in the target's view only gets us shot: wait out of sight.
+						bool seen = visible && InViewCone(target, tgtPI, realPos, myPos);
+						if (ready && seen) {
+							sneak = false; // carry on as a normal approach
+						} else if (ready) {
+							pincerHold = true;
+							vx = vy = 0.0f;
+						} else if (rank > 0) {
+							moveTarget = m_Waypoints[pw];
+							NavigateToward(client, team, myPos, m_Waypoints[pw], moveTarget);
+							FlatDir(myPos, moveTarget, mdx, mdy);
+							vx = mdx * speed;
+							vy = mdy * speed;
+							useWaypoint = true;
+						}
+						if (sneak) m_bProgressIntent[client] = false;
+					}
+				}
+				if (leave) {
+					pw = -1;
+					m_iPincerUntil[client]    = 0;
+					m_bPincerReady[client]    = false;
+					m_iPincerCooldown[client] = tick + (int)(6.0f / TickInterval()); // committed
+					m_iRepathTick[client]     = 0;
+				}
+			}
+
 			// Seen from afar: sneak to a spot the target can't see (behind it if
 			// possible), rush once in range, there, or when the target looks away.
-			if (ss_bot_suicider_ambush.GetInt() && !m_bDetonating[client]
+			if (ss_bot_suicider_ambush.GetInt() && !m_bDetonating[client] && !m_iPincerUntil[client]
 				&& ss_bot_waypoints_enabled.GetInt() && m_iWaypointCount > 0) {
 				float rushR = ss_bot_suicider_ambush_range.GetFloat();
 				int &aw = m_iAmbushWp[client];
@@ -1119,7 +1254,7 @@ void SSBotsPlugin::DriveBot(int client)
 
 			// Weave while closing in on a target that can shoot back.
 			float zig = ss_bot_suicider_zigzag.GetFloat();
-			if (zig > 0.0f && visible && !useWaypoint && !packWait
+			if (zig > 0.0f && visible && !useWaypoint && !packWait && !pincerHold
 				&& dist > ss_bot_suicider_detonate_range.GetFloat() * 1.5f) {
 				int period = ss_bot_suicider_zigzag_ticks.GetInt();
 				if (period < 10) period = 10;
@@ -1129,7 +1264,8 @@ void SSBotsPlugin::DriveBot(int client)
 				vy +=  mdx * lat;
 			}
 
-			if (ss_bot_suicider_sprint.GetInt()
+			// No sprint while sneaking up: sprinting is loud (ss_bot_footstep_hearing_range).
+			if (ss_bot_suicider_sprint.GetInt() && !sneak && m_iAmbushWp[client] < 0
 				&& dist <= ss_bot_suicider_sprint_range.GetFloat())
 				cmd.buttons |= IN_SPEED;
 
