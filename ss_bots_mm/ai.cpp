@@ -112,12 +112,14 @@ bool SSBotsPlugin::HandleStuck(int client, CBotCmd &cmd)
 	IBotController *ctrl = botmanager ? botmanager->GetBotController(e) : NULL;
 
 	// Up against the current target isn't stuck: a Suicider presses into its
-	// victim, and recovery would release the detonation.
+	// victim, and recovery would release the detonation. Unless a wall is
+	// between them: then pressing on gets nowhere (ss_greenFog hedges).
 	int tgt = m_iCurrentTarget[client];
 	edict_t *te = (tgt > 0 && tgt < MAX_SS_PLAYERS) ? PEntityOfEntIndex(tgt) : NULL;
 	IPlayerInfo *tpi = (te && !te->IsFree()) ? playerinfomanager->GetPlayerInfo(te) : NULL;
 	if (tpi && !PlayerDead(tpi)
-		&& WpDist(tpi->GetAbsOrigin(), pi->GetAbsOrigin()) < ss_bot_suicider_detonate_range.GetFloat() * 1.5f) {
+		&& WpDist(tpi->GetAbsOrigin(), pi->GetAbsOrigin()) < ss_bot_suicider_detonate_range.GetFloat() * 1.5f
+		&& (m_bDetonating[client] || HasLineOfSight(client, tgt))) {
 		m_iStuckRecoveryTicks[client] = 0;
 		m_iStuckFailCount[client]     = 0;
 		m_vLastPos[client]            = pi->GetAbsOrigin();
@@ -699,7 +701,8 @@ void SSBotsPlugin::DriveBot(int client)
 			bool gone    = !pe || pe->IsFree() || IsEntityHidden(pe);
 			bool reached = WpDist(m_vSeekingPickupPos[client], myPos) < ss_bot_ammo_pickup_range.GetFloat();
 			bool tooLong = now - m_flSeekStartTime[client] > 20.0f;
-			if (gone || reached || tooLong || bolts > threshold * 3) {
+			// Ammo found on the way (bolts back above the threshold) ends the trip too.
+			if (gone || reached || tooLong || bolts > threshold) {
 				if (reached || tooLong) {
 					IgnorePickup(client, seek, 30.0f);
 				}
@@ -714,6 +717,8 @@ void SSBotsPlugin::DriveBot(int client)
 			Vector pickPos;
 			int ent = FindNearestEntityByClassnamePrefix("item_ammo_",
 				myPos, ss_bot_ammo_search_radius.GetFloat(), pickPos, client);
+			if (ent <= 0 && bolts == 0) // empty: any pickup on the map beats none
+				ent = FindNearestEntityByClassnamePrefix("item_ammo_", myPos, 0.0f, pickPos, client);
 			if (ent > 0) {
 				m_iSeekingPickupEnt[client] = ent;
 				m_vSeekingPickupPos[client] = pickPos;
@@ -989,7 +994,18 @@ void SSBotsPlugin::DriveBot(int client)
 			// a blocked view for a tick) aborts the detonation.
 			float detRange = ss_bot_suicider_detonate_range.GetFloat();
 			if (realDist > detRange * 2.0f) m_bDetonating[client] = false;
-			if (!m_bDetonating[client] && realDist <= detRange && ReactionReady(client) && canFire) {
+			// A pushable prop (bush, crate) between us is no cover from the blast:
+			// without this, bot and target stood face to face forever on ss_greenFog.
+			bool blastClear = canFire;
+			if (!blastClear && realDist <= detRange && enginetrace) {
+				Ray_t ray;
+				ray.Init(myPos + Vector(0, 0, 48), realPos + Vector(0, 0, 48));
+				CWaypointLinkFilter filter;
+				trace_t tr;
+				enginetrace->TraceRay(ray, MASK_SHOT, &filter, &tr);
+				blastClear = tr.fraction >= 0.99f;
+			}
+			if (!m_bDetonating[client] && realDist <= detRange && ReactionReady(client) && blastClear) {
 				m_bDetonating[client]    = true;
 				m_iDetonateTick[client]  = tick;
 				Tel("{\"t\":%d,\"ev\":\"detonate\",\"id\":%d,\"tgt\":%d,\"rd\":%.0f}", tick, client, target, realDist);

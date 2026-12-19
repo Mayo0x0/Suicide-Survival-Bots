@@ -13,6 +13,7 @@ rem    .\README.de.md
 rem    .\LICENSE
 rem    .\ss_bots_mm\ss_bots_mm.vdf
 rem    .\cfg\ss_bots_mm.cfg
+rem    .\waypoints\*.txt
 rem    .\ss_bots_mm\build\ss_bots_mm\ss_bots_mm.dll  (built by ambuild)
 rem    .\sourcemod_plugins\scripting\*.sp
 rem    .\sourcemod_plugins\plugins\*.smx              (built by spcomp)
@@ -104,6 +105,7 @@ mkdir "%OUT_DIR%"                                          >NUL 2>&1
 mkdir "%OUT_DIR%\addons"                                   >NUL 2>&1
 mkdir "%OUT_DIR%\cfg"                                      >NUL 2>&1
 mkdir "%OUT_DIR%\addons\metamod"                           >NUL 2>&1
+mkdir "%OUT_DIR%\addons\ss_bots_mm\waypoints"              >NUL 2>&1
 mkdir "%OUT_DIR%\addons\sourcemod"                         >NUL 2>&1
 mkdir "%OUT_DIR%\addons\sourcemod\scripting"               >NUL 2>&1
 mkdir "%OUT_DIR%\addons\sourcemod\plugins"                 >NUL 2>&1
@@ -119,6 +121,7 @@ echo Copying MM plugin DLL + VDF...
 copy /Y "%MM_DLL%" "%OUT_DIR%\addons\ss_bots_mm.dll"           >NUL
 copy /Y "%VDF%"    "%OUT_DIR%\addons\metamod\ss_bots_mm.vdf"   >NUL
 copy /Y "%CFG%"    "%OUT_DIR%\cfg\ss_bots_mm.cfg"              >NUL
+copy /Y "%REPO%\waypoints\*.txt" "%OUT_DIR%\addons\ss_bots_mm\waypoints\" >NUL
 
 rem ---- Copy SP plugin sources + compiled -------------------------------------
 echo Copying SourceMod plugins ^(sources + compiled^)...

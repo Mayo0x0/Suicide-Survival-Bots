@@ -169,8 +169,8 @@ ConVar ss_bot_ammo_enabled("ss_bot_ammo_enabled", "1", 0,
 	"Enable Survivor bot ammo-seeking behavior.");
 ConVar ss_bot_ammo_low_threshold("ss_bot_ammo_low_threshold", "2", 0,
 	"Survivor bots seek ammo when total bolts <= this.");
-ConVar ss_bot_ammo_search_radius("ss_bot_ammo_search_radius", "5000", 0,
-	"Search radius for nearest item_ammo_* pickup (u).");
+ConVar ss_bot_ammo_search_radius("ss_bot_ammo_search_radius", "1500", 0,
+	"Search radius for nearest item_ammo_* pickup (u). With 0 bolts the whole map is searched.");
 ConVar ss_bot_ammo_pickup_range("ss_bot_ammo_pickup_range", "30", 0,
 	"Distance within which we consider a pickup 'reached' / touched.");
 ConVar ss_bot_ammo_move_speed("ss_bot_ammo_move_speed", "320", 0,
@@ -611,6 +611,12 @@ int SSBotsPlugin::FindNearestEntityByClassnamePrefix(const char *prefix,
 		const char *cls = e->GetClassName();
 		if (!cls || strncmp(cls, prefix, prefixLen) != 0) continue;
 		if (IsEntityHidden(e) || (ignoreFor > 0 && IsPickupIgnored(ignoreFor, i))) continue;
+		if (ignoreFor > 0) { // another bot already heads there: leave it to them
+			bool claimed = false;
+			for (int c = 1; c < MAX_SS_PLAYERS && !claimed; c++)
+				claimed = c != ignoreFor && m_iSeekingPickupEnt[c] == i;
+			if (claimed) continue;
+		}
 
 		IServerEntity *se = e->GetIServerEntity();
 		if (!se) continue;

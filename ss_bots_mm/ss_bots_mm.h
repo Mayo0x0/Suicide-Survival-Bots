@@ -287,6 +287,8 @@ public: // waypoint system
 	int     m_iWaypointCount;
 	int     m_WpLinks[MAX_WAYPOINTS][MAX_WP_LINKS];
 	int     m_WpLinkCount[MAX_WAYPOINTS];
+	int     m_iWpComp[MAX_WAYPOINTS];        // connected-part root per waypoint (links taken both ways)
+	int     m_iWpMainComp;                   // root of the largest part; routes start and end there
 	bool    m_bWpGraphDirty;                 // links rebuilt lazily after any waypoint change
 	float   m_flWpVantage[MAX_WAYPOINTS];    // sight-line score 0..1, -1 = not computed yet
 	int     m_iVantageNext;                  // next waypoint to score

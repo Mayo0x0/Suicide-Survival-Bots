@@ -373,6 +373,27 @@ CON_COMMAND(ss_bot_scan_forward, "Verbose: scan multiple traces forward from you
 	DescribeTraceHit(htr, "hull player +MASK_PLAYERSOLID");
 }
 
+CON_COMMAND(ss_bot_los, "Show what blocks the bot sight line: ss_bot_los <from client> <to client>")
+{
+#if SOURCE_ENGINE <= SE_DARKMESSIAH
+	CCommand args;
+#endif
+	if (args.ArgC() < 3 || !enginetrace) { Msg("Usage: ss_bot_los <from> <to>\n"); return; }
+	int a = atoi(args.Arg(1)), b = atoi(args.Arg(2));
+	if (a < 1 || b < 1 || a > gpGlobals->maxClients || b > gpGlobals->maxClients) { Msg("[SS Bots] bad client index\n"); return; }
+	edict_t *ea = PEntityOfEntIndex(a), *eb = PEntityOfEntIndex(b);
+	IPlayerInfo *pa = (ea && !ea->IsFree()) ? playerinfomanager->GetPlayerInfo(ea) : NULL;
+	IPlayerInfo *pb = (eb && !eb->IsFree()) ? playerinfomanager->GetPlayerInfo(eb) : NULL;
+	if (!pa || !pb) { Msg("[SS Bots] no such player\n"); return; }
+	Ray_t ray;
+	ray.Init(pa->GetAbsOrigin() + Vector(0, 0, 64), pb->GetAbsOrigin() + Vector(0, 0, 48));
+	CBotLOSFilter filter(ea->GetIServerEntity(), eb->GetIServerEntity());
+	trace_t tr;
+	enginetrace->TraceRay(ray, MASK_SHOT, &filter, &tr);
+	DescribeTraceHit(tr, "los MASK_SHOT");
+	Msg("[SS Bots] HasLineOfSight=%d\n", g_SSBotsPlugin.HasLineOfSight(a, b) ? 1 : 0);
+}
+
 CON_COMMAND(ss_bot_dump_state, "Dump each bot's velocity/maxspeed/position. Useful to diagnose why push isn't working.")
 {
 	Msg("[SS Bots dump] offsets: vel=(%d,%d,%d) maxspeed=%d\n",
@@ -460,6 +481,7 @@ CON_COMMAND(ss_bot_help, "Show a list of all SS Bots commands and tuning cvars")
 	Msg("  ss_bot_mark <text>                    Put a marker into the log at your position\n");
 	Msg("  (commands in addons/ss_bots_mm/cmd.txt run once per second; ss_bot_inbox 0 = off)\n");
 	Msg("  ss_bot_dump_state                     Dump each bot's pos/vel/target\n");
+	Msg("  ss_bot_los <from> <to>                Show what blocks the sight line between two players\n");
 	Msg("\n");
 	Msg("AI TUNING (commonly adjusted)\n");
 	Msg("  ss_bot_target_assign 0|1              0 = always nearest enemy (default)\n");

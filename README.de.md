@@ -81,6 +81,7 @@ suicide_survival_bots/
 │   ├── AMBuildScript
 │   └── configure.py
 ├── cfg/ss_bots_mm.cfg          ← Einstellungs-Vorlage (in git)
+├── waypoints/                  ← Flood-Fill-Waypoints für 10 Maps (in git, im Release enthalten)
 ├── tools/                      ← Telemetrie-Analyse (Python) + Selbsttest
 ├── sourcemod_plugins/          ← SP-Plugin-Sources (in git)
 │   ├── ss_flagfix.sp
@@ -272,7 +273,7 @@ ss_waypoint_save               # auf Disk schreiben
 ss_bot_ai 1
 ```
 
-Datei: `<mod>/addons/ss_bots_mm/waypoints/<mapname>.txt`
+Datei: `<mod>/addons/ss_bots_mm/waypoints/<mapname>.txt`. Das Release enthält fertige Dateien für ss_an_arena_dev, ss_castleyard_v2, ss_garden2, ss_gardenpanic_b1, ss_greenfield, ss_greenFog, ss_outback, ss_park_final, ss_plaza_4 und ss_superGreen (Repo-Ordner `waypoints/`); beim Entpacken werden eigene Dateien mit gleichem Namen überschrieben.
 
 Die Waypoint-Navigation ist standardmäßig aus; einschalten mit `ss_bot_waypoints_enabled 1`.
 
@@ -316,6 +317,7 @@ ss_bots_release/
 │   └── ss_bots_mm.cfg                 ← optional settings, run on every map start
 └── addons/
     ├── ss_bots_mm.dll                 ← kompiliertes MM-Plugin (x86, 32-bit)
+    ├── ss_bots_mm/waypoints/          ← Waypoint-Dateien pro Map
     ├── metamod/
     │   └── ss_bots_mm.vdf             ← MM-Loader für unser Plugin
     └── sourcemod/

@@ -217,7 +217,25 @@ void SSBotsPlugin::Waypoints_BuildGraph()
 			}
 		}
 	}
-	META_LOG(g_PLAPI, "[ss_bots] waypoint graph: %d nodes, %d links", m_iWaypointCount, edges);
+	// Connected parts (union-find, links taken both ways). A stray island next
+	// to a spawn would otherwise be "nearest" and make every route fail.
+	auto root = [&](int x) { while (m_iWpComp[x] != x) x = m_iWpComp[x] = m_iWpComp[m_iWpComp[x]]; return x; };
+	for (int i = 0; i < m_iWaypointCount; i++) m_iWpComp[i] = i;
+	for (int i = 0; i < m_iWaypointCount; i++)
+		for (int k = 0; k < m_WpLinkCount[i]; k++) {
+			int a = root(i), b = root(m_WpLinks[i][k]);
+			if (a != b) m_iWpComp[a] = b;
+		}
+	static int compSize[MAX_WAYPOINTS];
+	for (int i = 0; i < m_iWaypointCount; i++) compSize[i] = 0;
+	m_iWpMainComp = -1;
+	for (int i = 0; i < m_iWaypointCount; i++) {
+		m_iWpComp[i] = root(i);
+		if (++compSize[m_iWpComp[i]] > (m_iWpMainComp < 0 ? 0 : compSize[m_iWpMainComp]))
+			m_iWpMainComp = m_iWpComp[i];
+	}
+	META_LOG(g_PLAPI, "[ss_bots] waypoint graph: %d nodes, %d links, main part %d nodes",
+		m_iWaypointCount, edges, m_iWpMainComp < 0 ? 0 : compSize[m_iWpMainComp]);
 	// Vantage scores depend on the waypoint set: recompute from scratch.
 	for (int i = 0; i < m_iWaypointCount; i++) m_flWpVantage[i] = -1.0f;
 	m_iVantageNext = 0;
@@ -233,12 +251,13 @@ int SSBotsPlugin::Waypoints_NextOnPath(const Vector &myPos, const Vector &target
 {
 	if (outLen) *outLen = 0;
 	if (m_bWpGraphDirty) Waypoints_BuildGraph();
-	// Endpoints must be linked: an isolated nearest node would make every route fail.
+	// Endpoints must lie in the main part: an isolated node or stray island
+	// nearest to the bot or target would make every route fail.
 	auto nearestLinked = [&](const Vector &p) {
 		int best = -1;
 		float bestD2 = 1.0e18f;
 		for (int i = 0; i < m_iWaypointCount; i++) {
-			if (m_WpLinkCount[i] == 0) continue;
+			if (m_WpLinkCount[i] == 0 || m_iWpComp[i] != m_iWpMainComp) continue;
 			float dx = m_Waypoints[i].x - p.x, dy = m_Waypoints[i].y - p.y, dz = m_Waypoints[i].z - p.z;
 			float d2 = dx*dx + dy*dy + dz*dz;
 			if (d2 < bestD2) { bestD2 = d2; best = i; }
