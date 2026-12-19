@@ -1004,6 +1004,6 @@ const char *SSBotsPlugin::GetName()        { return "Suicide Survival Bots (MM)"
 const char *SSBotsPlugin::GetDescription() { return "Autonomous bots for Suicide Survival"; }
 const char *SSBotsPlugin::GetURL()         { return ""; }
 const char *SSBotsPlugin::GetLicense()     { return "Public Domain"; }
-const char *SSBotsPlugin::GetVersion()     { return "2.3.0"; }
+const char *SSBotsPlugin::GetVersion()     { return "2.4.0"; }
 const char *SSBotsPlugin::GetDate()        { return __DATE__; }
 const char *SSBotsPlugin::GetLogTag()      { return "SSBOTS"; }
