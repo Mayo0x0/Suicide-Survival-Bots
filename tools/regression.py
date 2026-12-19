@@ -81,7 +81,8 @@ def main():
         t = time.time()
         code, res = run_scenario.run(argparse.Namespace(
             game_dir=args.game_dir, map=m, suiciders=args.suiciders, survivors=args.survivors,
-            duration=args.duration, set=["ss_bot_waypoints_enabled=1"] + args.set,  # also when a cfg turns them off cmd=[], port=27099, png=None), verbose=False)
+            duration=args.duration, set=["ss_bot_waypoints_enabled=1"] + args.set,  # also when a cfg turns them off
+            cmd=[], port=27099, png=None), verbose=False)
         fails, summary = check(res, code)
         results.append((m, fails, summary, res["log"] if res else None))
         print(f"{'PASS' if not fails else 'FAIL'}  {summary}  ({time.time() - t:.0f}s)"

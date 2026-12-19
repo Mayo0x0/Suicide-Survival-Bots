@@ -214,6 +214,11 @@ void SSBotsPlugin::SendBotCmd(int client, IBotController *ctrl, CBotCmd &cmd, in
 		Tel("{\"t\":%d,\"ev\":\"attack\",\"id\":%d,\"tgt\":%d,\"rd\":%.0f,\"vis\":%d}",
 			gpGlobals->tickcount, client, m_iCurrentTarget[client], d.realDist, d.visible ? 1 : 0);
 	}
+	// Duck once airborne: a plain jump clears ~21u, a crouch-jump ~56u (crates, ledges).
+	int tick = gpGlobals->tickcount;
+	if ((cmd.buttons & IN_JUMP) && !(d.buttons & IN_JUMP)) m_iJumpTick[client] = tick;
+	int air = tick - m_iJumpTick[client];
+	if (air >= 2 && air <= 24) cmd.buttons |= IN_DUCK;
 	d.buttons = cmd.buttons;
 	ctrl->RunPlayerMove(&cmd);
 }

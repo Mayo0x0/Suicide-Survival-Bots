@@ -156,6 +156,8 @@ public: // waypoint system
 	int  Waypoints_NextOnPath(const Vector &myPos, const Vector &targetPos, int seed = 0,
 		float variance = 0.0f, int *outPath = NULL, int *outLen = NULL);
 	int  Waypoints_Generate(float spacing); // flood-fill from spawn points; returns waypoints added
+	void Waypoints_BlockLink(int from, int to, float seconds); // a link bots got stuck on
+	void Waypoints_RestoreLinks();                             // give expired blocks back
 
 	// State (public so console-command callbacks can reach it)
 	bool    m_bIsOurBot[MAX_SS_PLAYERS];
@@ -184,6 +186,11 @@ public: // waypoint system
 	int     m_iStuckFailCount[MAX_SS_PLAYERS];      // consecutive failed movement checks
 	int     m_iStuckRecoveryTicks[MAX_SS_PLAYERS];  // >0 = recovery active, decreases
 	int     m_iStuckStrafeDir[MAX_SS_PLAYERS];      // -1 or +1 during recovery
+	Vector  m_vLastStuckPos[MAX_SS_PLAYERS];        // where the last recovery started
+	int     m_iJumpTick[MAX_SS_PLAYERS];            // tick of the last fresh jump press (crouch-jump)
+	int     m_iLastStuckTick[MAX_SS_PLAYERS];
+	bool    m_bStuckBackoff[MAX_SS_PLAYERS];        // repeat stuck: recovery walks away from the blocker
+	float   m_flStuckAwayYaw[MAX_SS_PLAYERS];       // direction (deg) of that walk
 	float   m_flLastDistToTarget[MAX_SS_PLAYERS];   // for progress-toward-target check
 	float   m_flLastForwardmove[MAX_SS_PLAYERS];    // last frame's forwardmove — intent gate
 	float   m_flLastSidemove[MAX_SS_PLAYERS];       // last frame's sidemove
@@ -294,7 +301,10 @@ public: // waypoint system
 	int     m_WpLinks[MAX_WAYPOINTS][MAX_WP_LINKS];
 	int     m_WpLinkCount[MAX_WAYPOINTS];
 	int     m_iWpComp[MAX_WAYPOINTS];        // connected-part root per waypoint (links taken both ways)
-	int     m_iWpMainComp;                   // root of the largest part; routes start and end there
+	int     m_iWpMainComp;
+	struct BlockedLink { int from, to, until; };
+	BlockedLink m_WpBlocked[32];
+	int     m_iWpBlockedCount;                   // root of the largest part; routes start and end there
 	bool    m_bWpGraphDirty;                 // links rebuilt lazily after any waypoint change
 	float   m_flWpVantage[MAX_WAYPOINTS];    // sight-line score 0..1, -1 = not computed yet
 	int     m_iVantageNext;                  // next waypoint to score

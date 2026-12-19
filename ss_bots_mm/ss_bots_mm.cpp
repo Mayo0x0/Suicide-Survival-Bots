@@ -340,6 +340,11 @@ void SSBotsPlugin::ResetBotState(int i)
 	m_iStuckFailCount[i]     = 0;
 	m_iStuckRecoveryTicks[i] = 0;
 	m_iStuckStrafeDir[i]     = 1;
+	m_vLastStuckPos[i].Init();
+	m_iJumpTick[i]           = kNeverSeen;
+	m_iLastStuckTick[i]      = kNeverSeen;
+	m_bStuckBackoff[i]       = false;
+	m_flStuckAwayYaw[i]      = 0.0f;
 	m_flLastDistToTarget[i]  = -1.0f;
 	m_flLastForwardmove[i]   = 0.0f;
 	m_flLastSidemove[i]      = 0.0f;

@@ -12,6 +12,7 @@ void SSBotsPlugin::Waypoints_Clear()
 {
 	m_iWaypointCount = 0;
 	m_bWpGraphDirty  = true;
+	m_iWpBlockedCount = 0;
 	for (int i = 0; i < MAX_SS_PLAYERS; i++)
 		m_iFollowingWaypoint[i] = -1;
 }
@@ -179,9 +180,37 @@ static int CompareCand(const void *a, const void *b)
 	return (da < db) ? -1 : (da > db) ? 1 : 0;
 }
 
+void SSBotsPlugin::Waypoints_BlockLink(int from, int to, float seconds)
+{
+	if (m_bWpGraphDirty || from < 0 || to < 0 || from >= m_iWaypointCount || to >= m_iWaypointCount) return;
+	int *links = m_WpLinks[from];
+	for (int k = 0; k < m_WpLinkCount[from]; k++) {
+		if (links[k] != to) continue;
+		if (m_iWpBlockedCount >= 32) return; // shortcut: 32 at once, oldest-first replacement if maps need more
+		links[k] = links[--m_WpLinkCount[from]];
+		BlockedLink &b = m_WpBlocked[m_iWpBlockedCount++];
+		b.from = from; b.to = to; b.until = gpGlobals->tickcount + (int)(seconds / TickInterval());
+		Tel("{\"t\":%d,\"ev\":\"link_block\",\"from\":%d,\"to\":%d}", gpGlobals->tickcount, from, to);
+		return;
+	}
+}
+
+void SSBotsPlugin::Waypoints_RestoreLinks()
+{
+	for (int i = 0; i < m_iWpBlockedCount; ) {
+		BlockedLink &b = m_WpBlocked[i];
+		if (gpGlobals->tickcount < b.until) { i++; continue; }
+		if (b.from < m_iWaypointCount && b.to < m_iWaypointCount && m_WpLinkCount[b.from] < MAX_WP_LINKS
+			&& !HasLink(m_WpLinks[b.from], m_WpLinkCount[b.from], b.to))
+			m_WpLinks[b.from][m_WpLinkCount[b.from]++] = b.to;
+		m_WpBlocked[i] = m_WpBlocked[--m_iWpBlockedCount];
+	}
+}
+
 void SSBotsPlugin::Waypoints_BuildGraph()
 {
 	m_bWpGraphDirty = false;
+	m_iWpBlockedCount = 0; // links are rebuilt from scratch
 	for (int i = 0; i < m_iWaypointCount; i++) m_WpLinkCount[i] = 0;
 	if (!enginetrace) return;
 
@@ -603,6 +632,7 @@ bool SSBotsPlugin::NavigateToward(int client, int team, const Vector &myPos, con
 	if (reached)
 		Tel("{\"t\":%d,\"ev\":\"wp_reached\",\"id\":%d,\"wp\":%d}", gpGlobals->tickcount, client, curWp);
 	if (reached || gpGlobals->tickcount >= m_iRepathTick[client]) {
+		Waypoints_RestoreLinks();
 		float variance = (team == TEAM_SUICIDERS) ? ss_bot_flank_variance.GetFloat() : 0.0f;
 		curWp = Waypoints_NextOnPath(myPos, goal, m_iRouteSeed[client], variance);
 		int astar = curWp; // A* result before fallbacks, for the log

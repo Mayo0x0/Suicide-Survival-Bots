@@ -149,11 +149,19 @@ bool SSBotsPlugin::HandleStuck(int client, CBotCmd &cmd)
 		if ((rt & 7) == 0) cmd.buttons |= IN_JUMP;
 		cmd.forwardmove = 250.0f;
 		cmd.sidemove    = m_iStuckStrafeDir[client] * 250.0f;
-		cmd.viewangles.y += 3.0f;
+		if (m_bStuckBackoff[client]) {
+			// Same spot again: pressing on failed, walk away from the blocker.
+			cmd.viewangles.y = m_flStuckAwayYaw[client];
+			cmd.sidemove     = m_iStuckStrafeDir[client] * 120.0f;
+		} else {
+			cmd.viewangles.y += 3.0f;
+		}
 		if (cmd.viewangles.y > 180.0f) cmd.viewangles.y -= 360.0f;
 
-		if (m_iStuckRecoveryTicks[client] == 0)
+		if (m_iStuckRecoveryTicks[client] == 0) {
 			m_iStuckFailCount[client] = 0;
+			m_bStuckBackoff[client]   = false;
+		}
 		return true;
 	}
 
@@ -221,6 +229,7 @@ bool SSBotsPlugin::HandleStuck(int client, CBotCmd &cmd)
 	// hits an entity with entindex > 0 (= not worldspawn / baked BSP).
 	bool hitPushable = false;
 	int  hitEntIdx   = -1;
+	float hitYaw     = 0.0f;
 	if (enginetrace) {
 		const float yaws[8]    = { 0.0f, 45.0f, 90.0f, 135.0f, 180.0f, 225.0f, 270.0f, 315.0f };
 		const float heights[3] = { 8.0f, 32.0f, 56.0f };
@@ -241,6 +250,7 @@ bool SSBotsPlugin::HandleStuck(int client, CBotCmd &cmd)
 					if (idx > 0 && idx < 2048) {
 						hitPushable = true;
 						hitEntIdx   = idx;
+						hitYaw      = yaws[yo];
 					}
 				}
 			}
@@ -264,15 +274,34 @@ bool SSBotsPlugin::HandleStuck(int client, CBotCmd &cmd)
 		m_iStuckFailCount[client]++;
 		if (m_iStuckFailCount[client] >= threshold || (frozen && m_iStuckFailCount[client] >= 2)) {
 			m_iStuckRecoveryTicks[client]   = ss_bot_stuck_recovery_ticks.GetInt();
+			// Stuck again where the last recovery started: it didn't help. Back
+			// off from the blocker and route around the node the bot was heading for.
+			int tick = gpGlobals->tickcount;
+			bool repeat = tick - m_iLastStuckTick[client] < (int)(5.0f / TickInterval())
+				&& WpDist(cur, m_vLastStuckPos[client]) < 96.0f;
+			m_vLastStuckPos[client]  = cur;
+			m_iLastStuckTick[client] = tick;
+			m_bStuckBackoff[client]  = repeat;
+			if (repeat) {
+				m_flStuckAwayYaw[client] = hitPushable ? hitYaw + 180.0f
+					: atan2f(-m_flMoveDirY[client], -m_flMoveDirX[client]) * 180.0f / (float)M_PI;
+				if (m_flStuckAwayYaw[client] > 180.0f) m_flStuckAwayYaw[client] -= 360.0f;
+				// The link from the node we're at to the one we can't reach is
+				// bad (a ledge too high, a prop): no route uses it for a while.
+				int to = m_iFollowingWaypoint[client];
+				int from = (to >= 0 && to < m_iWaypointCount) ? Waypoints_FindNearest(cur) : -1;
+				if (from >= 0 && from != to) Waypoints_BlockLink(from, to, 60.0f);
+				m_iRepathTick[client] = 0;
+			}
 			{
 				const char *blk = "?";
 				edict_t *be = hitEntIdx > 0 ? PEntityOfEntIndex(hitEntIdx) : NULL;
 				if (be && be->GetClassName()) blk = be->GetClassName();
 				char blkJ[96];
 				Tel("{\"t\":%d,\"ev\":\"stuck\",\"id\":%d,\"pos\":[%.0f,%.0f,%.0f],\"moved\":%.1f,"
-					"\"prog\":%.1f,\"pushable\":%d,\"blocker\":%s}",
+					"\"prog\":%.1f,\"pushable\":%d,\"blocker\":%s,\"backoff\":%d}",
 					gpGlobals->tickcount, client, cur.x, cur.y, cur.z, moved, progress,
-					hitPushable ? 1 : 0, JsonStr(blk, blkJ, sizeof(blkJ)));
+					hitPushable ? 1 : 0, JsonStr(blk, blkJ, sizeof(blkJ)), repeat ? 1 : 0);
 			}
 			m_iStuckStrafeDir[client]       = (rand() & 1) ? 1 : -1;
 			if (ss_bot_stuck_debug.GetInt()) {
@@ -391,6 +420,17 @@ static bool ObstacleNeedsJump(const Vector &pos, float dx, float dy)
 	ray.Init(highStart, highStart + fwd);
 	enginetrace->TraceRay(ray, MASK_PLAYERSOLID, &filter, &high);
 	return high.fraction >= 1.0f;
+}
+
+// Hop knee-high obstacles in the world-space move direction (vx, vy).
+static void AutoJump(int client, int tick, const Vector &myPos, float vx, float vy, CBotCmd &cmd)
+{
+	float speed2 = vx*vx + vy*vy;
+	if (ss_bot_autojump.GetInt() && speed2 > 2500.0f && ((client + tick) & 7) == 0) {
+		float len = sqrtf(speed2);
+		if (ObstacleNeedsJump(myPos, vx / len, vy / len))
+			cmd.buttons |= IN_JUMP;
+	}
 }
 
 //======================================================================
@@ -823,6 +863,7 @@ void SSBotsPlugin::DriveBot(int client)
 			m_Dbg[client].vy = dy * speed;
 			if (dx || dy) { m_flMoveDirX[client] = dx; m_flMoveDirY[client] = dy; m_iMoveDirTick[client] = tick; }
 			cmd.buttons |= IN_SPEED; // hurry
+			AutoJump(client, tick, myPos, dx * speed, dy * speed, cmd);
 			m_flLastForwardmove[client] = cmd.forwardmove;
 			m_flLastSidemove[client]    = cmd.sidemove;
 			SendBotCmd(client, ctrl, cmd, BOTSTATE_AMMO);
@@ -862,6 +903,7 @@ void SSBotsPlugin::DriveBot(int client)
 					m_Dbg[client].vx = dx * speed;
 					m_Dbg[client].vy = dy * speed;
 					m_flMoveDirX[client] = dx; m_flMoveDirY[client] = dy; m_iMoveDirTick[client] = tick;
+					AutoJump(client, tick, myPos, dx * speed, dy * speed, cmd);
 				}
 				m_flLastForwardmove[client] = cmd.forwardmove;
 				m_flLastSidemove[client]    = cmd.sidemove;
@@ -1171,13 +1213,7 @@ void SSBotsPlugin::DriveBot(int client)
 		m_iMoveDirTick[client] = tick;
 	}
 
-	// Hop knee-high obstacles in the direction we're actually moving.
-	float speed2 = vx*vx + vy*vy;
-	if (ss_bot_autojump.GetInt() && speed2 > 2500.0f && ((client + tick) & 7) == 0) {
-		float len = sqrtf(speed2);
-		if (ObstacleNeedsJump(myPos, vx / len, vy / len))
-			cmd.buttons |= IN_JUMP;
-	}
+	AutoJump(client, tick, myPos, vx, vy, cmd);
 
 	// Remember intent for next-frame stuck detection.
 	m_flLastForwardmove[client] = cmd.forwardmove;
