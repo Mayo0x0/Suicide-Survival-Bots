@@ -128,6 +128,8 @@ public: // AI-behavior helpers
 	void ApplyDifficultyPreset(const char *level);
 	int  FindNearestTarget(int client, int enemyTeam, float &outDist); // perception-aware
 	void UpdatePerception(int client, int enemyTeam);
+	int  MemorySource(int client, int enemy);
+	int  MemoryAge(int client, int enemy);
 	bool GetBelievedPos(int client, int enemy, Vector &outPos);       // false = bot doesn't know it
 	int  FindNearestKnownEnemy(int client, int enemyTeam, float &outDist);
 	bool NavigateToward(int client, int team, const Vector &myPos, const Vector &goal, Vector &outMove);

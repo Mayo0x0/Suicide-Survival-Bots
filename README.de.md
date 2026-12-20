@@ -23,11 +23,11 @@ Suicide Survival kam ohne Bot-Support, und der Quellcode der `server.dll` ist ni
 - ✅ Pro-Prop „Curb-Hop" — auf Bordsteinen festgeklemmte Props bekommen einen einmaligen Vertikal-Schubs
 - ✅ A\*-Pfadfindung über einen automatisch verknüpften Waypoint-Graphen, automatische Waypoint-Erzeugung
 - ✅ Wahrnehmung — Bots müssen Gegner sehen (Sichtfeld + Sichtlinie) oder hören, merken sich die letzte Position und suchen
-- ✅ Bot-Persönlichkeit (Streuung von Zielen / Reaktion / Tempo), Suicider-Zickzack + Flankieren + Hinterhalt aus der Deckung + Zangenangriff (optional), Laufgeräusche hören, Survivor-Ausweichen + Rückzug
+- ✅ Bot-Persönlichkeit (Streuung von Zielen / Reaktion / Tempo), Suicider-Zickzack + Flankieren + Hinterhalt aus der Deckung + Zangenangriff, Laufgeräusche hören, Survivor-Ausweichen + Rückzug
 - ✅ Gezieltes Springen über kniehohe Hindernisse
 - ✅ Bots hören Schüsse, reagieren auf Treffer; Survivor beziehen Aussichtspunkte mit weitem Schussfeld
 - ✅ Teamtaktik (eingebaut, standardmäßig aus): Suicider warten auf ihr Rudel, untätige Survivor bleiben zusammen
-- ✅ Unbeaufsichtigte Testläufe auf einem dedizierten Server ohne Grafik (`tools/run_scenario.py`), Regressionstest über alle Maps (`tools/regression.py`)
+- ✅ Unbeaufsichtigte Testläufe auf einem dedizierten Server ohne Grafik (`tools/run_scenario.py`), Regressionstest über alle Maps (`tools/regression.py`), A/B-Vergleich von Cvar-Sätzen (`tools/ab_test.py`)
 
 ## Architektur
 
@@ -216,7 +216,7 @@ Nach dem Map-Load zeigt `meta list`:
 | `ss_bot_suicider_zigzag` / `ss_bot_survivor_strafe_speed` | 180 / 160 | Seitliches Zickzack / Ausweichen (0 = aus) |
 | `ss_bot_gunfire_hearing_range` | 1500 | Bots bemerken Schüsse in diesem Umkreis (0 = aus) |
 | `ss_bot_suicider_ambush` / `ss_bot_suicider_ambush_range` | 1 / 500 | Ein Suicider, den sein Ziel von weitem sieht, schleicht erst zu einer verdeckten Stelle neben oder hinter dem Ziel (innerhalb der Reichweite) und stürmt dann |
-| `ss_bot_suicider_pincer` / `ss_bot_pincer_radius` / `ss_bot_pincer_wait_seconds` | 0 / 450 / 8 | Standardmäßig aus (in Tests noch nicht besser als ohne). Suicider mit demselben Ziel verteilen sich in diesem Abstand um es herum, warten bis alle in Position sind (höchstens so lange) und stürmen dann gemeinsam |
+| `ss_bot_suicider_pincer` / `ss_bot_pincer_radius` / `ss_bot_pincer_wait_seconds` | 1 / 450 / 8 | Suicider mit demselben Ziel verteilen sich in diesem Abstand um es herum, warten bis alle in Position sind (höchstens so lange) und stürmen dann gemeinsam |
 | `ss_bot_footstep_hearing_range` | 800 | Bots hören einen sprintenden Gegner in diesem Umkreis, egal wohin sie schauen (0 = aus). Suicider sprinten nicht, während sie sich anschleichen |
 | `ss_bot_ammo_topup_threshold` / `ss_bot_ammo_topup_radius` | 4 / 400 | Survivor mit höchstens so vielen Bolts nehmen Munition in dieser Nähe im Vorbeigehen mit |
 | `ss_bot_survivor_vantage` | 1 | Untätige Survivor gehen zu einem nahen Waypoint mit weitem Schussfeld (braucht Waypoints) |
@@ -249,13 +249,16 @@ python tools/run_scenario.py --map ss_outback --suiciders 3 --survivors 3 --dura
 python tools/run_scenario.py --map ss_garden2 --set ss_bot_waypoint_autogen=0 --cmd ss_waypoint_generate
 ```
 
-**Regressionstest:** `tools/regression.py` lässt dieses Szenario (Waypoints an, 3 gegen 3, 90 s) auf jeder Map aus `waypoints/` laufen und meldet je Map PASS/FAIL: kein Absturz, mindestens eine Zündung und davon 80 % ausgelöst, mindestens 2 Kills, kein Bot öfter als 10-mal pro Minute festgefahren, höchstens 20 % A*-Pläne ohne Route. Dauert etwa 16 Minuten; Exit-Code 1, wenn eine Map durchfällt. Selbsttest: `python tools/test_regression.py`.
+**Regressionstest:** `tools/regression.py` lässt dieses Szenario (Waypoints an, 3 gegen 3, 90 s) auf jeder Map aus `waypoints/` laufen und meldet je Map PASS/FAIL: kein Absturz, mindestens eine Zündung und davon 80 % ausgelöst, mindestens 2 Kills, kein Bot öfter als 10-mal pro Minute festgefahren, höchstens 20 % A*-Pläne ohne Route. Ein einzelner Lauf schwankt stark, deshalb läuft eine durchgefallene Map erneut, und die Mehrheit von `--runs` (Standard 3) entscheidet. Dauert etwa 16 Minuten, wenn alles besteht; Exit-Code 1, wenn eine Map durchfällt. Selbsttest: `python tools/test_regression.py`.
+
+**A/B-Test:** `tools/ab_test.py` lässt jede Map mit zwei Cvar-Sätzen (`--a`, `--b`) je `--runs`-mal laufen (Standard 3, 4 gegen 2, 120 s) und gibt den Median der Suicider-Kills, Survivor-Kills und Zündungen je Map und insgesamt aus. Selbsttest: `python tools/test_ab_test.py`.
 
 **Waypoints für alle Maps erzeugen:** `tools/generate_waypoints.py` erzeugt Waypoints für jede installierte Map ohne Waypoint-Datei (`--force`: alle Maps, alte Datei bleibt als `.bak`; `--to-repo`: nach `waypoints/` kopieren). Das Plugin macht das beim ersten Laden einer solchen Map ohnehin (`ss_bot_waypoint_autogen`); das Skript ist dafür da, alle Maps vorab oder nach einer Änderung am Generator neu zu erzeugen.
 
 ```
 python tools/regression.py
 python tools/regression.py --maps ss_outback ss_greenFog --duration 120
+python tools/ab_test.py --a ss_bot_suicider_pincer=0 --b ss_bot_suicider_pincer=1 --maps ss_outback ss_castleyard_v2
 python tools/generate_waypoints.py --force --to-repo
 ```
 

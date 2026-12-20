@@ -23,11 +23,11 @@ Suicide Survival shipped no bot support and the mod's `server.dll` source was ne
 - ✅ Per-prop "curb hop" — props stuck on small lips get a one-shot vertical boost
 - ✅ A\* pathfinding over an auto-linked waypoint graph, automatic waypoint generation
 - ✅ Perception — bots must see (FOV + line of sight) or hear enemies, remember their last position and search
-- ✅ Per-bot personality (aim / reaction / speed spread), Suicider zigzag + route flanking + ambush from cover + pincer attacks (opt-in), footstep hearing, Survivor strafing + retreat
+- ✅ Per-bot personality (aim / reaction / speed spread), Suicider zigzag + route flanking + ambush from cover + pincer attacks, footstep hearing, Survivor strafing + retreat
 - ✅ Proactive jumping over knee-high obstacles
 - ✅ Bots hear gunfire, react to being hit; Survivors take up vantage points with wide sight lines
 - ✅ Team tactics (built in, off by default): Suiciders wait for their pack, idle Survivors stay together
-- ✅ Unattended test runs on a headless dedicated server (`tools/run_scenario.py`), regression suite over all maps (`tools/regression.py`)
+- ✅ Unattended test runs on a headless dedicated server (`tools/run_scenario.py`), regression suite over all maps (`tools/regression.py`), A/B comparison of cvar sets (`tools/ab_test.py`)
 
 ## Architecture
 
@@ -216,7 +216,7 @@ Run **`ss_bot_help`** in the console at any time for a complete categorized comm
 | `ss_bot_suicider_zigzag` / `ss_bot_survivor_strafe_speed` | 180 / 160 | Sideways weave / dodge speed (0 = off) |
 | `ss_bot_gunfire_hearing_range` | 1500 | Bots notice a shot fired within this range (0 = off) |
 | `ss_bot_suicider_ambush` / `ss_bot_suicider_ambush_range` | 1 / 500 | A Suicider its target sees from afar first sneaks to a hidden spot beside or behind it (within the range), then rushes |
-| `ss_bot_suicider_pincer` / `ss_bot_pincer_radius` / `ss_bot_pincer_wait_seconds` | 0 / 450 / 8 | Off by default (in tests not yet better than without). Suiciders sharing a target spread around it at this distance, wait until all are in position (at most this long), then rush together |
+| `ss_bot_suicider_pincer` / `ss_bot_pincer_radius` / `ss_bot_pincer_wait_seconds` | 1 / 450 / 8 | Suiciders sharing a target spread around it at this distance, wait until all are in position (at most this long), then rush together |
 | `ss_bot_footstep_hearing_range` | 800 | Bots hear a sprinting enemy within this range, wherever they look (0 = off). Suiciders don't sprint while sneaking up |
 | `ss_bot_ammo_topup_threshold` / `ss_bot_ammo_topup_radius` | 4 / 400 | Survivors with at most this many bolts grab ammo lying this close on the way |
 | `ss_bot_survivor_vantage` | 1 | Idle Survivors move to a nearby waypoint with wide sight lines (needs waypoints) |
@@ -249,13 +249,16 @@ python tools/run_scenario.py --map ss_outback --suiciders 3 --survivors 3 --dura
 python tools/run_scenario.py --map ss_garden2 --set ss_bot_waypoint_autogen=0 --cmd ss_waypoint_generate
 ```
 
-**Regression suite:** `tools/regression.py` runs that scenario (waypoints on, 3 vs 3, 90 s) on every map in `waypoints/` and prints PASS/FAIL per map: no crash, at least one detonation and 80 % of them going off, at least 2 kills, no bot stuck more than 10 times a minute, at most 20 % A* plans without a route. Takes about 16 minutes; exit code 1 if a map failed. Self-check: `python tools/test_regression.py`.
+**Regression suite:** `tools/regression.py` runs that scenario (waypoints on, 3 vs 3, 90 s) on every map in `waypoints/` and prints PASS/FAIL per map: no crash, at least one detonation and 80 % of them going off, at least 2 kills, no bot stuck more than 10 times a minute, at most 20 % A* plans without a route. A single run is noisy, so a failing map runs again and the majority of `--runs` (default 3) decides. Takes about 16 minutes when all pass; exit code 1 if a map failed. Self-check: `python tools/test_regression.py`.
+
+**A/B test:** `tools/ab_test.py` runs each map with two cvar sets (`--a`, `--b`), `--runs` times each (default 3, 4 vs 2, 120 s), and prints the median Suicider kills, Survivor kills and detonations per map and overall. Self-check: `python tools/test_ab_test.py`.
 
 **Batch waypoint generation:** `tools/generate_waypoints.py` generates waypoints for every installed map that has none (`--force`: all maps, old file kept as `.bak`; `--to-repo`: copy into `waypoints/`). The plugin already does this on the first load of such a map (`ss_bot_waypoint_autogen`); the script is for doing all maps in advance or after a generator change.
 
 ```
 python tools/regression.py
 python tools/regression.py --maps ss_outback ss_greenFog --duration 120
+python tools/ab_test.py --a ss_bot_suicider_pincer=0 --b ss_bot_suicider_pincer=1 --maps ss_outback ss_castleyard_v2
 python tools/generate_waypoints.py --force --to-repo
 ```
 

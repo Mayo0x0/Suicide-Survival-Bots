@@ -25,4 +25,9 @@ assert any("without route" in f for f in fails), fails
 
 assert rg.check(None, 2)[0] == ["server crashed"]
 assert rg.check(good, 1)[0][0].startswith("setup failed")
+assert rg.verdict(1, 0, 3) is True                                    # first pass decides
+assert rg.verdict(0, 1, 3) is None and rg.verdict(1, 1, 3) is None    # run again
+assert rg.verdict(2, 1, 3) is True
+assert rg.verdict(0, 2, 3) is False and rg.verdict(1, 2, 3) is False
+assert rg.verdict(1, 0, 1) is True and rg.verdict(0, 1, 1) is False
 print("ok")

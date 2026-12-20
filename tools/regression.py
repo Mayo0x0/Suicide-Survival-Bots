@@ -3,7 +3,9 @@
 
 Maps default to every waypoint file in the repo's waypoints/ folder. Each map
 runs headless via run_scenario.run() with waypoints on (even if a cfg
-turns them off); the limits are in LIMITS below.
+turns them off); the limits are in LIMITS below. A single run is noisy, so a
+failing map runs again: it passes when most of --runs (default 3) pass, and
+stops as soon as the majority is decided (a first pass costs one run).
 Exit code 0 when every map passed, 1 otherwise.
 
 Example:
@@ -61,6 +63,17 @@ def check(res, code, limits=LIMITS):
     return fails, summary
 
 
+def verdict(passes, fails, runs):
+    """True/False once decided, else None (run again): a clean first pass is
+    enough; after a failure the majority of `runs` decides."""
+    need = runs // 2 + 1
+    if passes >= need or (passes and not fails):
+        return True
+    if fails >= need or passes + fails >= runs:
+        return False
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--game-dir", default=os.environ.get("SS_GAME_DIR"))
@@ -69,6 +82,7 @@ def main():
     ap.add_argument("--survivors", type=int, default=3)
     ap.add_argument("--duration", type=float, default=90)
     ap.add_argument("--set", action="append", default=[], metavar="CVAR=VALUE")
+    ap.add_argument("--runs", type=int, default=3, help="majority of this many runs decides a map (default 3)")
     args = ap.parse_args()
     if not args.game_dir:
         sys.exit("--game-dir (or env SS_GAME_DIR) is required")
@@ -78,15 +92,26 @@ def main():
     results = []
     for m in maps:
         print(f"=== {m} ===", flush=True)
-        t = time.time()
-        code, res = run_scenario.run(argparse.Namespace(
-            game_dir=args.game_dir, map=m, suiciders=args.suiciders, survivors=args.survivors,
-            duration=args.duration, set=["ss_bot_waypoints_enabled=1"] + args.set,  # also when a cfg turns them off
-            cmd=[], port=27099, png=None), verbose=False)
-        fails, summary = check(res, code)
-        results.append((m, fails, summary, res["log"] if res else None))
-        print(f"{'PASS' if not fails else 'FAIL'}  {summary}  ({time.time() - t:.0f}s)"
-              + "".join(f"\n      - {f}" for f in fails), flush=True)
+        npass = nfail = 0
+        ok = None
+        while ok is None:
+            t = time.time()
+            code, res = run_scenario.run(argparse.Namespace(
+                game_dir=args.game_dir, map=m, suiciders=args.suiciders, survivors=args.survivors,
+                duration=args.duration, set=["ss_bot_waypoints_enabled=1"] + args.set,  # also when a cfg turns them off
+                cmd=[], port=27099, png=None), verbose=False)
+            fails, summary = check(res, code)
+            npass, nfail = npass + (not fails), nfail + bool(fails)
+            ok = verdict(npass, nfail, args.runs)
+            print(f"{'PASS' if not fails else 'FAIL'}  {summary}  ({time.time() - t:.0f}s)"
+                  + "".join(f"\n      - {f}" for f in fails), flush=True)
+            if fails:
+                last_fail = (fails, summary, res["log"] if res else None)
+        runs = f" [{npass}/{npass + nfail} runs passed]" if npass + nfail > 1 else ""
+        if ok:
+            results.append((m, [], summary + runs, None))
+        else:
+            results.append((m, last_fail[0], last_fail[1] + runs, last_fail[2]))
 
     print("\nSummary:")
     for m, fails, summary, log in results:

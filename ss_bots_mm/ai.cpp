@@ -26,7 +26,7 @@ ConVar ss_bot_ammo_topup_threshold("ss_bot_ammo_topup_threshold", "4", 0,
 	"Survivors with at most this many bolts pick up ammo lying within ss_bot_ammo_topup_radius on the way.");
 ConVar ss_bot_ammo_topup_radius("ss_bot_ammo_topup_radius", "400", 0,
 	"How far (u) a Survivor detours for a top-up (see ss_bot_ammo_topup_threshold). 0 = off.");
-ConVar ss_bot_suicider_pincer("ss_bot_suicider_pincer", "0", 0,
+ConVar ss_bot_suicider_pincer("ss_bot_suicider_pincer", "1", 0,
 	"Suiciders sharing a target spread around it, wait until all are in position, then rush together (needs waypoints).");
 ConVar ss_bot_pincer_radius("ss_bot_pincer_radius", "450", 0,
 	"Pincer: distance (u) from the target at which the attackers take position.");
@@ -491,9 +491,9 @@ void SSBotsPlugin::UpdatePerception(int client, int enemyTeam)
 // Where the bot believes `enemy` is: its real position if sensed in the last
 // couple of perception updates, else where it was last seen. False once the
 // memory has expired.
-bool SSBotsPlugin::GetBelievedPos(int client, int enemy, Vector &outPos)
+// Whose memory of `enemy` the bot uses: its own, or a teammate's if fresher (team callouts).
+int SSBotsPlugin::MemorySource(int client, int enemy)
 {
-	// Own memory, or a teammate's if it is fresher (team callouts).
 	int src = client;
 	if (ss_bot_team_share.GetInt()) {
 		edict_t *me = PEntityOfEntIndex(client);
@@ -506,6 +506,18 @@ bool SSBotsPlugin::GetBelievedPos(int client, int enemy, Vector &outPos)
 			if (pi2 && pi2->GetTeamIndex() == myTeam) src = m;
 		}
 	}
+	return src;
+}
+
+// Ticks since the bot (or the teammate it trusts) last sensed `enemy`.
+int SSBotsPlugin::MemoryAge(int client, int enemy)
+{
+	return gpGlobals->tickcount - m_iLastSeenTick[MemorySource(client, enemy)][enemy];
+}
+
+bool SSBotsPlugin::GetBelievedPos(int client, int enemy, Vector &outPos)
+{
+	int src = MemorySource(client, enemy);
 	int age = gpGlobals->tickcount - m_iLastSeenTick[src][enemy];
 	if (age > (int)(ss_bot_memory_seconds.GetFloat() / TickInterval())) return false;
 	if (age <= 8) {
@@ -709,7 +721,25 @@ int SSBotsPlugin::PickFlankWaypoint(const Vector &myPos, const Vector &tgtPos, f
 		float score = fabsf(hd - radius) - 200.0f * (dx*fx + dy*fy) / hd;
 		if (score < bestScore) { bestScore = score; best = i; }
 	}
-	if (best >= 0 && Waypoints_NextOnPath(myPos, m_Waypoints[best]) == -1) best = -1;
+	if (best < 0 || Waypoints_NextOnPath(myPos, m_Waypoints[best]) == -1) return -1;
+	// Prefer a spot the target can't see: retry with only hidden ones within 150u of the best.
+	if (enginetrace) {
+		CWaypointLinkFilter filter;
+		Vector eye = tgtPos + Vector(0, 0, 64);
+		int hidden = -1;
+		float hBest = 1.0e18f;
+		for (int i = 0; i < m_iWaypointCount; i++) {
+			if (m_WpLinkCount[i] == 0 || m_iWpComp[i] != m_iWpMainComp) continue;
+			float d = WpDist(m_Waypoints[i], m_Waypoints[best]);
+			if (d > 150.0f || d >= hBest) continue;
+			Ray_t ray;
+			ray.Init(eye, m_Waypoints[i] + Vector(0, 0, 48));
+			trace_t tr;
+			enginetrace->TraceRay(ray, MASK_SHOT, &filter, &tr);
+			if (tr.fraction < 0.99f) { hidden = i; hBest = d; }
+		}
+		if (hidden >= 0 && Waypoints_NextOnPath(myPos, m_Waypoints[hidden]) != -1) best = hidden;
+	}
 	return best;
 }
 
@@ -810,7 +840,11 @@ void SSBotsPlugin::DriveBot(int client)
 			float curDist = WpDist(cp, myPos);
 			int age = tick - m_iTargetAcquiredTick[client];
 			bool muchCloser = dist < curDist * (1.0f - ss_bot_retarget_margin.GetFloat());
-			if (age < ss_bot_target_hold_ticks.GetInt() || !muchCloser) {
+			// A fresh contact beats a remembered spot: an old memory that looks
+			// closer led to A->B->A flip-flops (walk to B's empty spot, forget, back).
+			const int fresh = 16; // perception refreshes every 4 ticks
+			bool keepFresh = perception && MemoryAge(client, cur) <= fresh && MemoryAge(client, target) > fresh;
+			if (age < ss_bot_target_hold_ticks.GetInt() || !muchCloser || keepFresh) {
 				target = cur;
 				dist   = curDist;
 			}
@@ -1103,6 +1137,9 @@ void SSBotsPlugin::DriveBot(int client)
 			bool pincerHold = false, sneak = false;
 			if (ss_bot_suicider_pincer.GetInt() && !m_bDetonating[client]
 				&& ss_bot_waypoints_enabled.GetInt() && m_iWaypointCount > 0) {
+				float R = ss_bot_pincer_radius.GetFloat();
+				// Only attackers already near the target: far ones made the others wait in vain.
+				float nearR = R * 3.5f;
 				int att[MAX_SS_PLAYERS], k = 0, rank = 0;
 				for (int m = 1; m < MAX_SS_PLAYERS && m <= gpGlobals->maxClients; m++) {
 					if (!m_bIsOurBot[m] || m_iCurrentTarget[m] != target) continue;
@@ -1110,15 +1147,15 @@ void SSBotsPlugin::DriveBot(int client)
 						edict_t *me = PEntityOfEntIndex(m);
 						IPlayerInfo *mpi = (me && !me->IsFree()) ? playerinfomanager->GetPlayerInfo(me) : NULL;
 						if (!mpi || PlayerDead(mpi) || mpi->GetTeamIndex() != TEAM_SUICIDERS || m_bDetonating[m]) continue;
+						if (WpDist(mpi->GetAbsOrigin(), realPos) > nearR) continue;
 					} else rank = k;
 					att[k++] = m;
 				}
-				float R = ss_bot_pincer_radius.GetFloat();
 				int &pw = m_iPincerWp[client];
 				bool go = m_iPincerGo[target] && tick - m_iPincerGo[target] < (int)(2.0f / TickInterval());
 				bool leave = false;
 				if (k >= 2 && !go && !m_iPincerUntil[client] && tick >= m_iPincerCooldown[client]
-					&& realDist > R * 1.3f) {
+					&& realDist > R * 1.3f && realDist <= nearR) {
 					m_iPincerUntil[client] = tick + (int)(ss_bot_pincer_wait_seconds.GetFloat() / TickInterval());
 					m_bPincerReady[client] = false;
 					m_iAmbushWp[client]    = -1;
