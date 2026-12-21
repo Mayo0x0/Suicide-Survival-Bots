@@ -1,4 +1,4 @@
-// ss_botpush.sp  v2.6.0
+// ss_botpush.sp  v2.7.0
 //
 // Helper for the VPhysics prop push in ss_bots_mm.
 //
@@ -21,7 +21,7 @@ public Plugin myinfo = {
 	name        = "SS Bot VPhysics Push (offset helper)",
 	author      = "ss_bots",
 	description = "Reports the m_pPhysicsObject datamap offset to ss_bots_mm, which pushes props for bots",
-	version     = "2.6.0",
+	version     = "2.7.0",
 	url         = ""
 };
 
@@ -57,7 +57,7 @@ public Action Timer_Welcome(Handle timer, int userid)
 {
 	int client = GetClientOfUserId(userid);
 	if (client < 1 || !IsClientInGame(client)) return Plugin_Stop;
-	PrintToChat(client, "\x04[SS Bots]\x01 v2.6.0 running. Type \x04ss_bot_help\x01 in console for commands.");
+	PrintToChat(client, "\x04[SS Bots]\x01 v2.7.0 running. Type \x04ss_bot_help\x01 in console for commands.");
 	PrintToChat(client, "\x04[SS Bots]\x01 Quick start: \x04ss_bot_add suicider\x01 / \x04ss_bot_add survivor\x01 / \x04ss_bot_kickall\x01");
 	return Plugin_Stop;
 }
