@@ -172,7 +172,7 @@ Nach dem Map-Load zeigt `meta list`:
 
 ```
 [01] SourceMod              1.11.0  by AlliedModders LLC
-[02] Suicide Survival Bots (MM)  2.7.0   by ss_bots
+[02] Suicide Survival Bots (MM)  2.8.0   by ss_bots
 [03] SDK Tools              1.11.0  by AlliedModders LLC
 ```
 

@@ -25,7 +25,7 @@ rem    .\ss_bots_v<VERSION>.zip     (ZIP for GitHub release upload)
 rem ============================================================================
 
 rem ---- CONFIG ----------------------------------------------------------------
-set "REL_VER=2.7.0"
+set "REL_VER=2.8.0"
 rem ----------------------------------------------------------------------------
 
 rem %~dp0 is "this script's directory" with trailing backslash. Use it as the
@@ -167,6 +167,7 @@ echo Writing INSTALL.txt...
 >>"%OUT_DIR%\INSTALL.txt" echo 4. Launch the game, load a map, open the console ^(~^),
 >>"%OUT_DIR%\INSTALL.txt" echo    type:  ss_bot_help
 >>"%OUT_DIR%\INSTALL.txt" echo    Bot menu on a key:  bind b ss_bot_menu
+>>"%OUT_DIR%\INSTALL.txt" echo    If the menu stays invisible, add the menu fonts: see README, "Bot menu".
 >>"%OUT_DIR%\INSTALL.txt" echo.
 >>"%OUT_DIR%\INSTALL.txt" echo Full docs: README.md ^(English^) / README.de.md ^(Deutsch^)
 

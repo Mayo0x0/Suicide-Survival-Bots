@@ -449,6 +449,8 @@ CON_COMMAND(ss_bot_help, "Show a list of all SS Bots commands and tuning cvars")
 	Msg("  ss_bot_list                           List all active bots\n");
 	Msg("  ss_bot_ai [0|1]                       Toggle AI on/off\n");
 	Msg("  ss_bot_preset easy|medium|hard        Apply difficulty preset\n");
+	Msg("  ss_bot_menu                           In-game menu for all of this, on a key:\n");
+	Msg("                                        bind b ss_bot_menu  (needs ss_botmenu.smx)\n");
 	Msg("\n");
 	Msg("WAYPOINTS — drop guide-points so bots can navigate around obstacles\n");
 	Msg("  ss_waypoint_trace [0|1]               Toggle auto-drop mode (walk around\n");
