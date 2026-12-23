@@ -1,0 +1,195 @@
+"Phrases"
+{
+	"Title"
+	{
+		"#format"	"{1:d},{2:d}"
+		"en"	"SS Bots - {1} Suiciders, {2} Survivors as bots"
+		"de"	"SS Bots - {1} Suicider, {2} Survivor als Bots"
+	}
+	"Add and remove"
+	{
+		"en"	"Add / remove bots"
+		"de"	"Bots hinzufügen / entfernen"
+	}
+	"Fill server"
+	{
+		"en"	"Fill up automatically"
+		"de"	"Automatisch auffüllen"
+	}
+	"Difficulty"
+	{
+		"en"	"Difficulty"
+		"de"	"Schwierigkeit"
+	}
+	"Bot AI"
+	{
+		"en"	"Bot AI"
+		"de"	"Bot-KI"
+	}
+	"Tactics"
+	{
+		"en"	"Tactics"
+		"de"	"Taktik"
+	}
+	"Waypoints"
+	{
+		"en"	"Waypoints and debug view"
+		"de"	"Waypoints und Anzeige"
+	}
+	"Close"
+	{
+		"en"	"Close"
+		"de"	"Schließen"
+	}
+	"Back"
+	{
+		"en"	"Back"
+		"de"	"Zurück"
+	}
+	"On"
+	{
+		"en"	"on"
+		"de"	"an"
+	}
+	"Off"
+	{
+		"en"	"off"
+		"de"	"aus"
+	}
+	"Add suicider"
+	{
+		"en"	"Add a Suicider"
+		"de"	"Suicider hinzufügen"
+	}
+	"Add survivor"
+	{
+		"en"	"Add a Survivor"
+		"de"	"Survivor hinzufügen"
+	}
+	"Add four"
+	{
+		"en"	"Add 4 bots, teams balanced"
+		"de"	"4 Bots hinzufügen, Teams ausgeglichen"
+	}
+	"Remove suicider"
+	{
+		"en"	"Remove a Suicider"
+		"de"	"Suicider entfernen"
+	}
+	"Remove survivor"
+	{
+		"en"	"Remove a Survivor"
+		"de"	"Survivor entfernen"
+	}
+	"Remove all"
+	{
+		"en"	"Remove all bots"
+		"de"	"Alle Bots entfernen"
+	}
+	"Players"
+	{
+		"#format"	"{1:d}"
+		"en"	"{1} players in total"
+		"de"	"{1} Spieler insgesamt"
+	}
+	"Team auto"
+	{
+		"en"	"Team of new bots: balanced"
+		"de"	"Team neuer Bots: ausgeglichen"
+	}
+	"Team suicider"
+	{
+		"en"	"Team of new bots: Suicider"
+		"de"	"Team neuer Bots: Suicider"
+	}
+	"Team survivor"
+	{
+		"en"	"Team of new bots: Survivor"
+		"de"	"Team neuer Bots: Survivor"
+	}
+	"Easy"
+	{
+		"en"	"Easy"
+		"de"	"Leicht"
+	}
+	"Medium"
+	{
+		"en"	"Medium"
+		"de"	"Mittel"
+	}
+	"Hard"
+	{
+		"en"	"Hard"
+		"de"	"Schwer"
+	}
+	"Ambush"
+	{
+		"en"	"Suiciders ambush"
+		"de"	"Suicider lauern im Hinterhalt"
+	}
+	"Pincer"
+	{
+		"en"	"Suiciders attack in a pincer"
+		"de"	"Suicider greifen in der Zange an"
+	}
+	"Vantage"
+	{
+		"en"	"Survivors take vantage points"
+		"de"	"Survivor suchen Aussichtspunkte"
+	}
+	"Retreat"
+	{
+		"en"	"Survivors retreat"
+		"de"	"Survivor weichen zurück"
+	}
+	"Team tactics"
+	{
+		"en"	"Teams stay together"
+		"de"	"Teams bleiben zusammen"
+	}
+	"Perception"
+	{
+		"en"	"Bots must see or hear you"
+		"de"	"Bots müssen dich sehen oder hören"
+	}
+	"Show waypoints"
+	{
+		"en"	"Show / hide waypoints"
+		"de"	"Waypoints ein-/ausblenden"
+	}
+	"Show routes"
+	{
+		"en"	"Show / hide bot routes"
+		"de"	"Bot-Routen ein-/ausblenden"
+	}
+	"Show trails"
+	{
+		"en"	"Show / hide bot trails"
+		"de"	"Bot-Spuren ein-/ausblenden"
+	}
+	"Generate waypoints"
+	{
+		"en"	"Generate new waypoints (not saved)"
+		"de"	"Waypoints neu erzeugen (ohne Speichern)"
+	}
+	"Save waypoints"
+	{
+		"en"	"Save waypoints"
+		"de"	"Waypoints speichern"
+	}
+	"Reload waypoints"
+	{
+		"en"	"Reload saved waypoints"
+		"de"	"Gespeicherte Waypoints neu laden"
+	}
+	"Quota off"
+	{
+		"en"	"Automatic fill is now off."
+		"de"	"Automatisches Auffüllen ist jetzt aus."
+	}
+	"No access"
+	{
+		"en"	"Only the host or an admin can use the bot menu."
+		"de"	"Nur Gastgeber oder Admins dürfen das Bot-Menü benutzen."
+	}
+}

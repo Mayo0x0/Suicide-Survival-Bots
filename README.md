@@ -54,6 +54,7 @@ Suicide Survival Server
 │       └── plugins/
 │           ├── ss_flagfix.smx     ← FL_FAKECLIENT setter (essential)
 │           ├── ss_botpush.smx     ← hands the physics offset to the MM plugin (needed for pushing)
+│           ├── ss_botmenu.smx     ← in-game bot menu (`ss_bot_menu`)
 │           └── ss_propobserve.smx ← forensic prop observer (optional)
 ```
 
@@ -84,9 +85,9 @@ suicide_survival_bots/
 ├── waypoints/                  ← flood-fill waypoints for 11 maps (in git, shipped in the release)
 ├── tools/                      ← telemetry analyzer (Python) + self-check
 ├── sourcemod_plugins/          ← SP plugin sources (in git)
-│   ├── ss_flagfix.sp
-│   ├── ss_botpush.sp
-│   └── ss_propobserve.sp
+│   ├── scripting/              ← ss_flagfix.sp, ss_botpush.sp, ss_botmenu.sp, ss_propobserve.sp
+│   ├── translations/
+│   └── gamedata/
 ├── metamod-source/             ← external, NOT in git (cloned at setup)
 └── hl2sdk-orangebox/           ← external, NOT in git (cloned at setup)
 ```
@@ -139,6 +140,7 @@ The SourceMod compiler `spcomp.exe` lives in `<mod>/addons/sourcemod/scripting/`
 cd "<mod>\addons\sourcemod\scripting"
 spcomp.exe ss_flagfix.sp     -o "..\plugins\ss_flagfix.smx"
 spcomp.exe ss_botpush.sp     -o "..\plugins\ss_botpush.smx"
+spcomp.exe ss_botmenu.sp     -o "..\plugins\ss_botmenu.smx"
 spcomp.exe ss_propobserve.sp -o "..\plugins\ss_propobserve.smx"
 ```
 
@@ -151,9 +153,13 @@ set SS_DIR=C:\path\to\SuicideSurvival\SuicideSurvival
 
 copy /y ss_bots_mm\build\ss_bots_mm\ss_bots_mm.dll   "%SS_DIR%\addons\"
 copy /y ss_bots_mm\ss_bots_mm.vdf                    "%SS_DIR%\addons\metamod\"
-copy /y sourcemod_plugins\ss_flagfix.sp              "%SS_DIR%\addons\sourcemod\scripting\"
-copy /y sourcemod_plugins\ss_botpush.sp              "%SS_DIR%\addons\sourcemod\scripting\"
-copy /y sourcemod_plugins\ss_propobserve.sp          "%SS_DIR%\addons\sourcemod\scripting\"
+copy /y sourcemod_plugins\scripting\ss_flagfix.sp    "%SS_DIR%\addons\sourcemod\scripting\"
+copy /y sourcemod_plugins\scripting\ss_botpush.sp    "%SS_DIR%\addons\sourcemod\scripting\"
+copy /y sourcemod_plugins\scripting\ss_botmenu.sp    "%SS_DIR%\addons\sourcemod\scripting\"
+copy /y sourcemod_plugins\scripting\ss_propobserve.sp "%SS_DIR%\addons\sourcemod\scripting\"
+copy /y sourcemod_plugins\translations\*.txt         "%SS_DIR%\addons\sourcemod\translations\"
+mkdir "%SS_DIR%\addons\sourcemod\gamedata\core.games\custom"
+copy /y sourcemod_plugins\gamedata\*.txt             "%SS_DIR%\addons\sourcemod\gamedata\core.games\custom\"
 copy /y cfg\ss_bots_mm.cfg                           "%SS_DIR%\cfg\"
 :: Then compile the .sp files as shown above.
 ```
@@ -171,6 +177,26 @@ After loading a map, `meta list` should show:
 ```
 
 Run **`ss_bot_help`** in the console at any time for a complete categorized command reference.
+
+### Bot menu
+
+Bind the menu to a free key once (the game remembers it), then manage the bots with the number keys 1-7:
+
+```
+bind b ss_bot_menu
+```
+
+It adds and removes bots, fills the server up automatically, sets difficulty and tactics, switches the bot AI, and shows, generates and saves waypoints. Press the key again to close it. On a listen server only the host may use it, on a dedicated server SourceMod admins with the config flag. The texts are English or German, depending on the player's language. Changes last until the game is closed; for permanent settings use `cfg/ss_bots_mm.cfg`. Adding or removing bots by hand switches the automatic fill (`ss_bot_quota`) off, because it would undo the change.
+
+If the menu only shows up behind the ESC key, `gamedata/core.games/custom/suicidesurvival.txt` is missing.
+
+The mod ships without the fonts for such menus, so the text stays invisible until you add them once to `resource/ClientScheme.res` (inside the `{` after `Fonts`, game closed). Every player who wants to use the menu needs this:
+
+```
+"MenuTextFont"        { "1" { "name" "Verdana" "tall" "9" "weight" "700" "antialias" "1" } }
+"MenuItemFont"        { "1" { "name" "Verdana" "tall" "9" "weight" "700" "antialias" "1" } }
+"MenuItemFontPulsing" { "1" { "name" "Verdana" "tall" "9" "weight" "700" "antialias" "1" } }
+```
 
 ### Most-used commands
 
@@ -343,10 +369,14 @@ ss_bots_release/
         ├── scripting/
         │   ├── ss_flagfix.sp          ← source (so users can re-compile)
         │   ├── ss_botpush.sp
+        │   ├── ss_botmenu.sp
         │   └── ss_propobserve.sp
+        ├── translations/ss_botmenu.phrases.txt
+        ├── gamedata/core.games/custom/suicidesurvival.txt
         └── plugins/
             ├── ss_flagfix.smx         ← compiled SP plugin
             ├── ss_botpush.smx
+            ├── ss_botmenu.smx
             └── ss_propobserve.smx
 ```
 

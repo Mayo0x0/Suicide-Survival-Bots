@@ -16,6 +16,7 @@ rem    .\cfg\ss_bots_mm.cfg
 rem    .\waypoints\*.txt
 rem    .\ss_bots_mm\build\ss_bots_mm\ss_bots_mm.dll  (built by ambuild)
 rem    .\sourcemod_plugins\scripting\*.sp
+rem    .\sourcemod_plugins\translations\*.txt, .\sourcemod_plugins\gamedata\*.txt
 rem    .\sourcemod_plugins\plugins\*.smx              (built by spcomp)
 rem
 rem  Output:
@@ -74,6 +75,14 @@ call :check "%SP_DIR%\ss_flagfix.sp"          "ss_flagfix.sp"
 if errorlevel 1 set "MISSING=1"
 call :check "%SP_DIR%\ss_botpush.sp"          "ss_botpush.sp"
 if errorlevel 1 set "MISSING=1"
+call :check "%SP_DIR%\ss_botmenu.sp"          "ss_botmenu.sp"
+if errorlevel 1 set "MISSING=1"
+call :check "%SMX_DIR%\ss_botmenu.smx"        "ss_botmenu.smx - run spcomp?"
+if errorlevel 1 set "MISSING=1"
+call :check "%REPO%\sourcemod_plugins\translations\ss_botmenu.phrases.txt" "ss_botmenu.phrases.txt"
+if errorlevel 1 set "MISSING=1"
+call :check "%REPO%\sourcemod_plugins\gamedata\suicidesurvival.txt" "gamedata suicidesurvival.txt"
+if errorlevel 1 set "MISSING=1"
 call :check "%SP_DIR%\ss_propobserve.sp"      "ss_propobserve.sp"
 if errorlevel 1 set "MISSING=1"
 call :check "%SMX_DIR%\ss_flagfix.smx"        "ss_flagfix.smx - run spcomp?"
@@ -109,6 +118,8 @@ mkdir "%OUT_DIR%\addons\ss_bots_mm\waypoints"              >NUL 2>&1
 mkdir "%OUT_DIR%\addons\sourcemod"                         >NUL 2>&1
 mkdir "%OUT_DIR%\addons\sourcemod\scripting"               >NUL 2>&1
 mkdir "%OUT_DIR%\addons\sourcemod\plugins"                 >NUL 2>&1
+mkdir "%OUT_DIR%\addons\sourcemod\translations"            >NUL 2>&1
+mkdir "%OUT_DIR%\addons\sourcemod\gamedata\core.games\custom" >NUL 2>&1
 
 rem ---- Copy top-level docs ---------------------------------------------------
 echo Copying README + LICENSE...
@@ -127,9 +138,13 @@ rem ---- Copy SP plugin sources + compiled -------------------------------------
 echo Copying SourceMod plugins ^(sources + compiled^)...
 copy /Y "%SP_DIR%\ss_flagfix.sp"      "%OUT_DIR%\addons\sourcemod\scripting\"  >NUL
 copy /Y "%SP_DIR%\ss_botpush.sp"      "%OUT_DIR%\addons\sourcemod\scripting\"  >NUL
+copy /Y "%SP_DIR%\ss_botmenu.sp"      "%OUT_DIR%\addons\sourcemod\scripting\"  >NUL
 copy /Y "%SP_DIR%\ss_propobserve.sp"  "%OUT_DIR%\addons\sourcemod\scripting\"  >NUL
 copy /Y "%SMX_DIR%\ss_flagfix.smx"    "%OUT_DIR%\addons\sourcemod\plugins\"    >NUL
 copy /Y "%SMX_DIR%\ss_botpush.smx"    "%OUT_DIR%\addons\sourcemod\plugins\"    >NUL
+copy /Y "%SMX_DIR%\ss_botmenu.smx"    "%OUT_DIR%\addons\sourcemod\plugins\"    >NUL
+copy /Y "%REPO%\sourcemod_plugins\translations\*.txt" "%OUT_DIR%\addons\sourcemod\translations\" >NUL
+copy /Y "%REPO%\sourcemod_plugins\gamedata\*.txt" "%OUT_DIR%\addons\sourcemod\gamedata\core.games\custom\" >NUL
 copy /Y "%SMX_DIR%\ss_propobserve.smx" "%OUT_DIR%\addons\sourcemod\plugins\"   >NUL
 
 rem ---- Write a tiny INSTALL.txt inside the bundle ----------------------------
@@ -151,6 +166,7 @@ echo Writing INSTALL.txt...
 >>"%OUT_DIR%\INSTALL.txt" echo.
 >>"%OUT_DIR%\INSTALL.txt" echo 4. Launch the game, load a map, open the console ^(~^),
 >>"%OUT_DIR%\INSTALL.txt" echo    type:  ss_bot_help
+>>"%OUT_DIR%\INSTALL.txt" echo    Bot menu on a key:  bind b ss_bot_menu
 >>"%OUT_DIR%\INSTALL.txt" echo.
 >>"%OUT_DIR%\INSTALL.txt" echo Full docs: README.md ^(English^) / README.de.md ^(Deutsch^)
 

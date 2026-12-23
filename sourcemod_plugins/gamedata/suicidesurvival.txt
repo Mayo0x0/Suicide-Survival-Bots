@@ -1,0 +1,20 @@
+/* Tells SourceMod that Suicide Survival can show number-key menus (its client has CHudMenu).
+ * Without this, menus only appear behind the ESC key.
+ * Install to addons/sourcemod/gamedata/core.games/custom/
+ */
+"Games"
+{
+	"#default"
+	{
+		"#supported"
+		{
+			"game"		"SuicideSurvival"
+		}
+
+		"Keys"
+		{
+			"HudRadioMenuMsg"		"ShowMenu"
+			"RadioMenuTimeout"		"4"
+		}
+	}
+}
