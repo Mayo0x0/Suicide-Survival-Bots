@@ -21,6 +21,8 @@
 ConVar ss_botpush_enabled     ("ss_botpush_enabled",       "1",    0, "Master switch for bot prop pushing.");
 ConVar ss_botpush_force       ("ss_botpush_force",         "5000", 0, "Force magnitude per push tick (only if ss_botpush_use_force=1).");
 ConVar ss_botpush_vel_per_tick("ss_botpush_vel_per_tick",  "80",   0, "Velocity (u/s) added to each prop in the cone, per push tick.");
+// A human pushes a bush at 80-90 u/s, 105 peak (ss_propobserve recording, ss_castleyard_v2).
+ConVar ss_botpush_max_speed   ("ss_botpush_max_speed",     "90",   0, "Bots don't push a prop beyond this speed (u/s), however many push it. 90 = like a human. 0 = no limit.");
 ConVar ss_botpush_radius      ("ss_botpush_radius",        "75",   0, "Sphere radius around the bot in which props get pushed.");
 ConVar ss_botpush_height_off  ("ss_botpush_height_off",    "24",   0, "Vertical offset added to bot origin for the distance check (chest, not feet).");
 ConVar ss_botpush_min_bot_speed("ss_botpush_min_bot_speed","20",   0, "Below this speed (u/s) the push direction comes from the bot's view instead of its motion.");
@@ -32,7 +34,7 @@ ConVar ss_botpush_debug       ("ss_botpush_debug",         "0",    0, "Log every
 ConVar ss_botpush_stuck_ticks ("ss_botpush_stuck_ticks",   "10",   0, "Push ticks of barely moving before the bot pushes 360 deg (10 ~= 0.67s).");
 ConVar ss_botpush_stuck_min   ("ss_botpush_stuck_min",     "20",   0, "A bot moving slower than this (u/s) counts as barely moving.");
 ConVar ss_botpush_curb_ticks  ("ss_botpush_curb_ticks",    "5",    0, "A pushed prop that hasn't moved for this many push ticks gets a one-shot upward boost.");
-ConVar ss_botpush_curb_boost  ("ss_botpush_curb_boost",    "200",  0, "Upward velocity (u/s) for a prop stuck on a curb. 0 = off.");
+ConVar ss_botpush_curb_boost  ("ss_botpush_curb_boost",    "90",  0, "Upward velocity (u/s) for a prop stuck on a curb. 0 = off.");
 
 static const float kPushIntervalSec = 0.0667f;
 
@@ -121,6 +123,7 @@ void SSBotsPlugin::PushTick()
 	float minSpeed  = ss_botpush_min_bot_speed.GetFloat();
 	bool  useForce  = ss_botpush_use_force.GetInt() != 0;
 	float magnitude = useForce ? ss_botpush_force.GetFloat() : ss_botpush_vel_per_tick.GetFloat();
+	float maxSpeed  = ss_botpush_max_speed.GetFloat();
 	float vertical  = ss_botpush_vertical.GetFloat();
 	int   maxPerBot = ss_botpush_max_per_bot.GetInt();
 	bool  debug     = ss_botpush_debug.GetInt() != 0;
@@ -177,8 +180,17 @@ void SSBotsPlugin::PushTick()
 			if (!phys) continue;
 
 			// Stuck: push radially away from the bot to break wedges.
-			float px = stuck ? tx / dist * magnitude : dirX * magnitude;
-			float py = stuck ? ty / dist * magnitude : dirY * magnitude;
+			float ux = stuck ? tx / dist : dirX;
+			float uy = stuck ? ty / dist : dirY;
+			float add = magnitude;
+			if (maxSpeed > 0.0f) {
+				Vector vel;
+				phys->GetVelocity(&vel, NULL);
+				float room = maxSpeed - (vel.x * ux + vel.y * uy);
+				if (room <= 0.0f) continue; // already as fast as a human would push it
+				if (!useForce && add > room) add = room;
+			}
+			float px = ux * add, py = uy * add;
 			float curb = PropCurbBoost(ent, propPos);
 			float pz = vertical + curb;
 			if (!IsFiniteVec(px, py, pz)) continue;
@@ -219,12 +231,12 @@ CON_COMMAND(ss_bot_push_physoffset,
 
 CON_COMMAND(ss_botpush_status, "Show bot prop-push status and settings")
 {
-	Msg("[ss_botpush] enabled=%d offset=%d (%s) mode=%s vel_per_tick=%.0f force=%.0f radius=%.0f "
+	Msg("[ss_botpush] enabled=%d offset=%d (%s) mode=%s vel_per_tick=%.0f max_speed=%.0f force=%.0f radius=%.0f "
 		"cone_dot=%.2f stuck_ticks=%d curb_boost=%.0f props_cached=%d pushes=%d\n",
 		ss_botpush_enabled.GetInt(), g_SSBotsPlugin.m_iPhysObjOffset,
 		g_SSBotsPlugin.m_iPhysObjOffset > 0 ? "ok" : "MISSING - is ss_botpush.smx loaded?",
 		ss_botpush_use_force.GetInt() ? "force" : "velocity",
-		ss_botpush_vel_per_tick.GetFloat(), ss_botpush_force.GetFloat(), ss_botpush_radius.GetFloat(),
+		ss_botpush_vel_per_tick.GetFloat(), ss_botpush_max_speed.GetFloat(), ss_botpush_force.GetFloat(), ss_botpush_radius.GetFloat(),
 		ss_botpush_cone_dot.GetFloat(), ss_botpush_stuck_ticks.GetInt(), ss_botpush_curb_boost.GetFloat(),
 		g_SSBotsPlugin.m_iPushPropCount, g_SSBotsPlugin.m_iPushCount);
 }

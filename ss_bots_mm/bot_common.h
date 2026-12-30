@@ -126,6 +126,7 @@ extern ConVar ss_botpush_enabled;
 extern ConVar ss_botpush_force;
 extern ConVar ss_botpush_height_off;
 extern ConVar ss_botpush_max_per_bot;
+extern ConVar ss_botpush_max_speed;
 extern ConVar ss_botpush_min_bot_speed;
 extern ConVar ss_botpush_radius;
 extern ConVar ss_botpush_stuck_min;

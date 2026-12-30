@@ -232,8 +232,9 @@ Dem Mod fehlen die Schriften für solche Menüs. Der Text bleibt unsichtbar, bis
 | `ss_bot_suicider_detonate_range` | 150 | Detonations-Distanz (bei etwa 220 liegt der Rand der Explosion, tötet kaum) |
 | `ss_bot_survivor_fire_range` | 2000 | Survivor max. Feuer-Distanz |
 | `ss_botpush_vel_per_tick` | 80 | Push-Geschwindigkeit pro Tick (u/s) |
+| `ss_botpush_max_speed` | 90 | Höchstgeschwindigkeit (u/s), auf die Bots ein Prop schieben, egal wie viele schieben. 90 = wie ein Mensch, 0 = keine Grenze |
 | `ss_botpush_radius` | 75 | Push-Sphere-Radius |
-| `ss_botpush_curb_boost` | 200 | Vertikal-Hop wenn Prop am Bordstein hängt |
+| `ss_botpush_curb_boost` | 90 | Vertikal-Hop wenn Prop am Bordstein hängt |
 | `ss_botpush_stuck_ticks` | 10 | Ticks bis Bot als stuck markiert → 360°-Radial-Push |
 | `ss_bot_perception` | 1 | 1 = Bots müssen Gegner sehen/hören; 0 = sie wissen immer, wo alle sind |
 | `ss_bot_fov_deg` / `ss_bot_hearing_range` / `ss_bot_memory_seconds` | 120 / 400 / 6 | Sichtfeld, Hörweite, wie lange ein verlorener Gegner im Gedächtnis bleibt |

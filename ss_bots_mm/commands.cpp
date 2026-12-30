@@ -470,8 +470,9 @@ CON_COMMAND(ss_bot_help, "Show a list of all SS Bots commands and tuning cvars")
 	Msg("  ss_botpush_status                     Show current push settings\n");
 	Msg("  ss_botpush_enabled 0|1                Master switch\n");
 	Msg("  ss_botpush_vel_per_tick <N>           Push strength per tick (default 80)\n");
+	Msg("  ss_botpush_max_speed <N>              Fastest a pushed prop gets (default 90 = human, 0 = no limit)\n");
 	Msg("  ss_botpush_radius <N>                 Push sphere radius (default 75)\n");
-	Msg("  ss_botpush_curb_boost <N>             Vertical hop when prop stuck (default 200)\n");
+	Msg("  ss_botpush_curb_boost <N>             Vertical hop when prop stuck (default 90)\n");
 	Msg("  ss_botpush_debug 0|1                  Verbose per-tick push log\n");
 	Msg("  (needs ss_botpush.smx loaded: it reports the physics offset)\n");
 	Msg("\n");
