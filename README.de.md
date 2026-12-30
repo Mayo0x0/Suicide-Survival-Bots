@@ -2,7 +2,9 @@
 
 > 🇬🇧 [English version](README.md)
 
-Bots für den Half-Life 2 Deathmatch Mod **Suicide Survival** (2nd Sky, 2008).
+KI-Bots für [**Suicide Survival**](https://www.moddb.com/mods/suicide-survival), den Source-Mod für Half-Life 2: Deathmatch (HL2DM) von 2nd Sky aus dem Jahr 2008. Spiele den Mod offline gegen Bots oder fülle deinen Server auf, wenn Mitspieler fehlen.
+
+**[Neueste Version herunterladen](https://github.com/Mayo0x0/Suicide-Survival-Bots/releases/latest)** · [Installation](#installation-in-den-mod) · [Verwendung im Spiel](#verwendung-im-spiel)
 
 Suicide Survival kam ohne Bot-Support, und der Quellcode der `server.dll` ist nie veröffentlicht worden. Dieses Projekt fügt voll autonome Bots hinzu — sie spawnen, navigieren, zielen, schießen, sprengen sich selbst, schieben Physik-Props beiseite, und wechseln dynamisch das Ziel — via einer Kombination aus Metamod:Source-Plugin (C++) und kleinen SourceMod-Hilfsplugins (SourcePawn).
 
